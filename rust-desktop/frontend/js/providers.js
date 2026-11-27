@@ -921,6 +921,20 @@ function renderAgentChainPanel() {
     : emptyInlineHtml(query ? "ничего не найдено" : "цепочек пока нет")
 }
 
+/// What a tag actually covers: the chains and direct models that carry it. A
+/// tag alone says nothing about which model the agent will get.
+function agentTagTargets(tag) {
+  const chains = Object.entries(cfg.models ?? {})
+    .filter(([, def]) => def?.enabled !== false && (def?.upstreams ?? []).length && (def?.tags ?? []).includes(tag))
+    .map(([name]) => `Цепочка · ${name}`)
+  const models = []
+  for (const [provider, def] of Object.entries(cfg.opencodeModels ?? {})) {
+    if (def?.enabled === false || !(def?.tags ?? []).includes(tag)) continue
+    for (const id of directModelIds(provider, def)) models.push(`${provider}/${id}`)
+  }
+  return [...chains, ...models]
+}
+
 function renderAgentTagPanel() {
   const query = agentTagQuery.trim().toLowerCase()
   const tags = tagRegistryNames().filter((tag) => !query || tag.toLowerCase().includes(query))
@@ -930,7 +944,14 @@ function renderAgentTagPanel() {
   $("agent-tag-list").innerHTML = shown.length
     ? shown.map((tag) => {
         const selected = agentSelection() === `tag:${tag}`
-        return `<button type="button" class="agent-tag-row${selected ? " is-selected" : ""}" data-agent-pick="tag:${esc(tag)}"><span class="tag-chip" style="--tag-color:${tagColor(tag)}">${esc(tag)}</span></button>`
+        const targets = agentTagTargets(tag)
+        const list = targets.length
+          ? targets.map((name) => `<span class="agent-tag-target">${esc(name)}</span>`).join("")
+          : `<span class="agent-tag-target is-empty">нет моделей и цепочек с этим тегом</span>`
+        return `<button type="button" class="agent-tag-row${selected ? " is-selected" : ""}" data-agent-pick="tag:${esc(tag)}">
+          <span class="agent-tag-head"><span class="tag-chip" style="--tag-color:${tagColor(tag)}">${esc(tag)}</span><span class="agent-tag-count">${targets.length}</span></span>
+          <span class="agent-tag-targets">${list}</span>
+        </button>`
       }).join("")
     : emptyInlineHtml(query ? "ничего не найдено" : "тегов пока нет")
   const pager = $("agent-tag-pager")
@@ -1093,7 +1114,7 @@ const SKILLS_PAGE_SIZE = 10
 /// The default view: the registry's all-time ranking, fetched once per session
 /// and paged from memory. `null` means it has not been loaded yet.
 let skillsPopular = null
-let skillsBrowse = { mode: "popular", page: 0, source: "", search: null, error: "" }
+let skillsBrowse = { mode: "popular", page: 0, sources: new Set(), search: null, error: "" }
 let skillsBrowseSeq = 0
 let skillsSearchQuery = ""
 /// Installed list search: a local filter over the folders already read.
@@ -1141,7 +1162,7 @@ async function runSkillsSearch() {
   skillsBrowse.page = 0
   // The owners of the old list need not be in the new one, and a stale filter
   // would hide every hit.
-  skillsBrowse.source = ""
+  skillsBrowse.sources = new Set()
   skillsBrowse.search = null
   skillsBrowse.error = ""
   renderSkillsSearch()
@@ -1160,30 +1181,83 @@ async function runSkillsSearch() {
   renderSkillsSearch()
 }
 
-/// The provider filter is a menu on the search field, like everywhere else. It
-/// offers the owners present in the loaded list; a pick narrows the whole list,
-/// not only the visible page.
-function openSkillsSourceFilter() {
+/// The provider filter is the log filter's facet: checkboxes, a pager and an
+/// optional search, so several providers can be shown at once. A click only
+/// narrows the whole list, not the visible page.
+const SKILLS_FACET_PAGE_SIZE = 6
+let skillsFacetPage = 0
+let skillsFacetQuery = ""
+let skillsFacetSearchOpen = false
+const SKILLS_FACET_SEARCH_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>`
+
+function skillsSourceMenuEntries() {
   const all = skillsBrowse.mode === "popular" ? (skillsPopular ?? []) : (skillsBrowse.search ?? [])
-  const sources = [...new Set(all.map(skillSourceName).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"))
-  const pick = (source) => () => {
-    skillsBrowse.source = source
-    skillsBrowse.page = 0
-    renderSkillsSearch()
-  }
-  openSearchMenu($("skills-source-filter"), [
-    { label: "Все провайдеры", checked: !skillsBrowse.source, action: pick("") },
-    ...sources.map((name) => ({ label: name, checked: skillsBrowse.source === name, action: pick(name) })),
-  ])
+  return [...new Set(all.map(skillSourceName).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"))
 }
 
-/// The button says which provider is picked, so the list does not need a
-/// separate line above it for the same fact.
+function refreshSkillsSourceMenu() {
+  renderSkillsSourceMenu(searchMenu)
+  if (searchMenuAnchor) positionSearchMenu(searchMenuAnchor)
+}
+
+function renderSkillsSourceMenu(menu) {
+  const entries = skillsSourceMenuEntries().filter((name) => !skillsFacetQuery || name.toLowerCase().includes(skillsFacetQuery.toLowerCase()))
+  const pages = Math.max(1, Math.ceil(entries.length / SKILLS_FACET_PAGE_SIZE))
+  skillsFacetPage = Math.min(skillsFacetPage, pages - 1)
+  const shown = entries.slice(skillsFacetPage * SKILLS_FACET_PAGE_SIZE, (skillsFacetPage + 1) * SKILLS_FACET_PAGE_SIZE)
+  menu.className = "search-menu log-filter-menu"
+  menu.innerHTML = `<div class="log-facet-options">${shown.length
+    ? shown.map((name) => `<label class="log-facet-option" data-tip="${esc(name)}"><input type="checkbox" value="${esc(name)}" ${skillsBrowse.sources.has(name) ? "checked" : ""}><span>${esc(name)}</span></label>`).join("")
+    : `<div class="empty-inline">${skillsFacetQuery ? "ничего не найдено" : "провайдеров пока нет"}</div>`}</div>
+    <div class="log-facet-footer">
+      <button type="button" data-facet-page="-1" aria-label="Предыдущая страница" ${skillsFacetPage === 0 ? "disabled" : ""}>‹</button>
+      <button type="button" data-facet-search aria-label="${skillsFacetSearchOpen ? "Скрыть поиск" : "Показать поиск"}" data-tip="Поиск" aria-pressed="${skillsFacetSearchOpen}">${SKILLS_FACET_SEARCH_ICON}</button>
+      <button type="button" data-facet-page="1" aria-label="Следующая страница" ${skillsFacetPage >= pages - 1 ? "disabled" : ""}>›</button>
+    </div>
+    ${skillsFacetSearchOpen ? `<input class="log-facet-search" type="search" aria-label="Поиск провайдера" placeholder="Поиск" value="${esc(skillsFacetQuery)}" autocomplete="off">` : ""}`
+  menu.querySelectorAll(".log-facet-option input").forEach((input) => (input.onchange = () => {
+    if (input.checked) skillsBrowse.sources.add(input.value)
+    else skillsBrowse.sources.delete(input.value)
+    // A new set of providers means the old page number means nothing.
+    skillsBrowse.page = 0
+    syncSkillsSourceFilter()
+    renderSkillsSearch()
+  }))
+  menu.querySelectorAll("[data-facet-page]").forEach((button) => (button.onclick = () => {
+    skillsFacetPage += Number(button.dataset.facetPage)
+    refreshSkillsSourceMenu()
+  }))
+  menu.querySelector("[data-facet-search]").onclick = () => {
+    skillsFacetSearchOpen = !skillsFacetSearchOpen
+    if (!skillsFacetSearchOpen) skillsFacetQuery = ""
+    skillsFacetPage = 0
+    refreshSkillsSourceMenu()
+    if (skillsFacetSearchOpen) menu.querySelector(".log-facet-search")?.focus()
+  }
+  menu.querySelector(".log-facet-search")?.addEventListener("input", (event) => {
+    skillsFacetQuery = event.target.value
+    skillsFacetPage = 0
+    refreshSkillsSourceMenu()
+    const input = menu.querySelector(".log-facet-search")
+    input?.focus()
+    input?.setSelectionRange(input.value.length, input.value.length)
+  })
+}
+
+function openSkillsSourceFilter() {
+  skillsFacetPage = 0
+  skillsFacetQuery = ""
+  skillsFacetSearchOpen = false
+  openSearchMenuContent($("skills-source-filter"), renderSkillsSourceMenu)
+}
+
+/// The button says how many providers are picked: the list itself shows the
+/// effect, so no extra line is needed above it.
 function syncSkillsSourceFilter() {
   const filter = $("skills-source-filter")
-  const source = skillsBrowse.source
-  filter.classList.toggle("is-active", Boolean(source))
-  filter.dataset.tip = source ? `Провайдер: ${source}` : "Фильтр по провайдеру"
+  const count = skillsBrowse.sources.size
+  filter.classList.toggle("is-active", count > 0)
+  filter.dataset.tip = count ? `Провайдеров: ${count}` : "Фильтр по провайдеру"
 }
 
 function renderSkillsSearch() {
@@ -1196,7 +1270,7 @@ function renderSkillsSearch() {
     pager.hidden = true
     return
   }
-  const shown = skillsBrowse.source ? all.filter((item) => skillSourceName(item) === skillsBrowse.source) : all
+  const shown = skillsBrowse.sources.size ? all.filter((item) => skillsBrowse.sources.has(skillSourceName(item))) : all
   const pages = Math.max(1, Math.ceil(shown.length / SKILLS_PAGE_SIZE))
   if (skillsBrowse.page > pages - 1) skillsBrowse.page = pages - 1
   const start = skillsBrowse.page * SKILLS_PAGE_SIZE

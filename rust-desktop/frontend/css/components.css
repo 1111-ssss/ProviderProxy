@@ -892,7 +892,6 @@
   .rollback-tag { padding: 1px 7px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .rollback-date { color: var(--muted); font-size: 11px; white-space: nowrap; }
   .settings-value { display: inline-flex; align-items: center; min-height: 38px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--accent); overflow-wrap: anywhere; }
-  .settings-page-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
   /* Inside a card the two field columns must collapse too, or a numeric input
      ends up ~70px wide. */
   .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; }

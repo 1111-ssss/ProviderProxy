@@ -477,13 +477,19 @@
       </div>
       <div class="settings-block">
         <h3>Прочее</h3>
-        <p>Ярлыки для запуска приложения.</p>
+        <p>Ярлыки для запуска приложения и выход.</p>
         <div class="settings-grid">
           <div class="setting-option setting-action" id="s-shortcut-wrap">
             <span>Ярлыки приложения</span>
             <div class="row shortcut-actions">
               <button type="button" id="s-create-shortcut-menu">В меню приложений</button>
               <button type="button" id="s-create-shortcut-desktop">На рабочем столе</button>
+            </div>
+          </div>
+          <div class="setting-option setting-action">
+            <span>Выход</span>
+            <div class="row">
+              <button type="button" id="settings-shutdown" class="danger">Выйти из приложения</button>
             </div>
           </div>
         </div>
@@ -579,9 +585,6 @@
         </div>
         </div>
       </details>
-    </div>
-    <div class="settings-page-actions">
-      <button type="button" id="settings-shutdown" class="danger">Выйти из приложения</button>
     </div>
     <div class="settings-version">Версия <span id="s-version">-</span></div>
   </section>
@@ -789,10 +792,10 @@
           <button id="skills-search-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
         </label>
         <div id="skills-search-results"></div>
-        <div class="tag-registry-pager" id="skills-pager" hidden></div>
       </div>
     </div>
     <div class="dialog-actions">
+      <div class="tag-registry-pager" id="skills-pager" hidden></div>
       <button value="close">Закрыть</button>
     </div>
   </form>
@@ -819,7 +822,6 @@
   <form method="dialog" class="dialog-form">
     <div class="dialog-header">
       <h3 id="integration-agents-title">Управление агентами</h3>
-      <p>Одна модель для фоновых задач OpenCode: сжатие истории, поиск, заголовок и сводка сессии. Основная модель сессии не меняется.</p>
     </div>
     <div class="dialog-body">
       <div class="agent-card">
@@ -830,7 +832,7 @@
         <div class="agent-card-actions">
           <span id="agent-system-value" class="agent-card-value">По умолчанию OpenCode</span>
           <button type="button" id="agent-system-pick">Выбрать модель</button>
-          <button type="button" id="agent-system-reset" class="icon-action danger" aria-label="Сбросить к умолчанию OpenCode" data-tip="Сбросить" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6M14 11v6"></path></svg></button>
+          <button type="button" id="agent-system-reset" class="icon-action danger" aria-label="Сбросить к умолчанию OpenCode" data-tip="Сбросить" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button>
         </div>
       </div>
     </div>

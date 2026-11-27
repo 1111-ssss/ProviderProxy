@@ -1743,11 +1743,12 @@ test("settings split into General, Miscellaneous and folded Advanced", () => {
   // "Прочее" holds the shortcuts; "Внешний вид и запуск" lost them.
   const misc = indexHtml.slice(indexHtml.indexOf("<h3>Прочее</h3>"), indexHtml.indexOf("<summary>Расширенные настройки</summary>"))
   assert.match(misc, /s-shortcut-wrap/)
+  assert.match(misc, /settings-shutdown/, "the exit button lives in «Прочее»")
   const look = indexHtml.slice(indexHtml.indexOf("<h3>Внешний вид и запуск</h3>"), indexHtml.indexOf("<h3>Прочее</h3>"))
   assert.doesNotMatch(look, /s-shortcut-wrap/)
   assert.doesNotMatch(look, /s-uptime-refresh|s-uptime-chain-average/, "uptime moved out of appearance")
   // Advanced: folded, holds fault protection, the uptime pair and import/export.
-  const advanced = indexHtml.slice(indexHtml.indexOf("<summary>Расширенные настройки</summary>"), indexHtml.indexOf("settings-page-actions"))
+  const advanced = indexHtml.slice(indexHtml.indexOf("<summary>Расширенные настройки</summary>"), indexHtml.indexOf("<!-- Диалог: токен доступа к прокси"))
   assert.match(advanced, /Защита от сбоев/)
   assert.match(advanced, /s-uptime-refresh/)
   assert.match(advanced, /s-uptime-chain-average/)
@@ -2091,7 +2092,7 @@ test("the skills dialog lists installed skills and searches the catalogs", () =>
     assert.match(indexHtml, new RegExp(`data-agent-tab="${tab}"`), `the picker has a ${tab} tab`)
   }
   assert.doesNotMatch(indexHtml, /id="agent-compaction"/, "the four selects are gone")
-  assert.match(indexHtml, /Основная модель сессии не меняется/)
+  assert.doesNotMatch(indexHtml, /Основная модель сессии не меняется/, "the dialog header carries no description")
   assert.match(providers, /const AGENT_NAMES = \["compaction", "explore", "title", "summary"\]/, "all four agents still get the model")
   assert.match(providers, /tag:\$\{tag\}/)
   // The settings page has its own folded "Расширенные настройки" now.
@@ -2174,18 +2175,18 @@ test("the system agent picks default, chains, models or a tag chain", () => {
     save: () => {},
     cfg: {
       models: {
-        "fast-chain": { upstreams: [{ provider: "p", model: "m" }] },
-        "off-chain": { enabled: false, upstreams: [{ provider: "p", model: "m" }] },
+        "fast-chain": { tags: ["cheap"], upstreams: [{ provider: "p", model: "m" }] },
+        "off-chain": { enabled: false, tags: ["cheap"], upstreams: [{ provider: "p", model: "m" }] },
       },
       opencodeModels: {
-        p: { models: ["model-a"] },
-        off: { enabled: false, models: ["model-b"] },
+        p: { tags: ["cheap"], models: ["model-a"] },
+        off: { enabled: false, tags: ["cheap"], models: ["model-b"] },
       },
       opencodeAgentModels: { compaction: "chain:fast-chain", explore: "chain:fast-chain", title: "chain:fast-chain", summary: "chain:fast-chain" },
     },
   }
   vm.createContext(sandbox)
-  vm.runInContext(source + "\nthis.options = agentSelectionOptions; this.label = agentSelectionLabel; this.value = agentSelection; this.set = setAgentSelection", sandbox)
+  vm.runInContext(source + "\nthis.options = agentSelectionOptions; this.label = agentSelectionLabel; this.value = agentSelection; this.set = setAgentSelection; this.tagTargets = agentTagTargets", sandbox)
   const options = Object.fromEntries(sandbox.options())
   // Same visibility rules as the OpenCode map: a disabled chain or provider is
   // not offered.
@@ -2196,10 +2197,13 @@ test("the system agent picks default, chains, models or a tag chain", () => {
   assert.equal(options["model:off/model-b"], undefined)
 
   assert.equal(sandbox.label("chain:fast-chain"), "Цепочка · fast-chain")
-  assert.equal(sandbox.label("default"), "По умолчанию OpenCode")
-  // A selection that disappeared from the config stays visible, so "default"
+  assert.equal(sandbox.label("default"), "По умолчанию OpenCode")  // A selection that disappeared from the config stays visible, so "default"
   // is a real choice rather than a silent reset.
   assert.equal(sandbox.label("chain:gone"), "Недоступно · chain:gone")
+
+  // The tag tab names what a tag covers: a tag is not a blind pick.
+  assert.equal(sandbox.tagTargets("cheap").join("|"), "Цепочка · fast-chain|p/model-a")
+  assert.equal(sandbox.tagTargets("missing").length, 0)
 
   // The one card writes the same value to all four agents OpenCode asks for.
   sandbox.set("model:p/model-a")
@@ -2213,14 +2217,20 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
   const source = providers.slice(providers.indexOf("let skillsList = null"), providers.indexOf('$("image-settings-cancel")'))
   const dialog = { open: true, querySelector: () => ({}) }
   const nodes = {}
-  let menu = []
+  let menuHtml = ""
   const sandbox = {
     api: async () => ({ ok: true, json: async () => ({ skills: [] }) }),
     apiErrorMessage: (payload, fallback) => fallback,
     imageSkillErrorMessage: (message) => message,
     imageSkillState: {},
     emptyInlineHtml: (message) => `<div class="empty-inline">${message}</div>`,
-    openSearchMenu: (anchor, items) => { menu = items },
+    // The filter is rendered into the shared menu; the fake keeps its markup.
+    openSearchMenuContent: (anchor, render) => {
+      const stub = { onclick: null, addEventListener() {}, value: "", focus() {}, setSelectionRange() {} }
+      const menu = { className: "", innerHTML: "", querySelectorAll: () => [], querySelector: () => stub }
+      render(menu)
+      menuHtml = menu.innerHTML
+    },
     esc: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]),
     dlgSkills: dialog,
     dlgSkillContent: { shown: 0, showModal() { this.shown += 1 } },
@@ -2230,7 +2240,7 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
   }
   vm.createContext(sandbox)
   vm.runInContext(
-    source + "\nthis.render = renderSkillsDialog; this.open = openSkillContent; this.browse = renderSkillsSearch; this.menu = openSkillsSourceFilter; this.setInstalledQuery = (q) => { skillsInstalledQuery = q }; this.set = (l) => { skillsList = l }; this.setPopular = (r, e) => { skillsPopular = r; skillsBrowse = { mode: \"popular\", page: 0, source: \"\", search: null, error: e ?? \"\" } }; this.setSearch = (r, e) => { skillsBrowse = { mode: \"search\", page: 0, source: \"\", search: r, error: e ?? \"\" } }",
+    source + "\nthis.render = renderSkillsDialog; this.open = openSkillContent; this.browse = renderSkillsSearch; this.menu = openSkillsSourceFilter; this.setInstalledQuery = (q) => { skillsInstalledQuery = q }; this.set = (l) => { skillsList = l }; this.setPopular = (r, e) => { skillsPopular = r; skillsBrowse = { mode: \"popular\", page: 0, sources: new Set(), search: null, error: e ?? \"\" } }; this.setSearch = (r, e) => { skillsBrowse = { mode: \"search\", page: 0, sources: new Set(), search: r, error: e ?? \"\" } }",
     sandbox,
   )
   vm.runInContext(`set([
@@ -2278,20 +2288,24 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
   assert.match(first, /href="https:\/\/skills\.sh\/skill-1"/, "each hit links to its catalog page")
   assert.match(first, /1000 установок/, "the install count is shown")
   assert.equal(nodes["skills-pager"].hidden, false, "twelve hits need a pager")
-  // The provider filter is a menu on the search field, like on the other tabs.
+  // The provider filter is the log filter's checkbox list with its own pager,
+  // so several providers can be on at once.
   vm.runInContext("menu()", sandbox)
-  assert.equal(menu.map((item) => item.label).join("|"), "Все провайдеры|owner-a|owner-b")
-  assert.equal(menu[0].checked, true, "no provider is picked by default")
-  menu[2].action()
-  assert.match(nodes["skills-source-filter"].dataset.tip, /owner-b/, "the button says which provider is on")
+  assert.match(menuHtml, /<input type="checkbox" value="owner-a"/, "each provider is a checkbox")
+  assert.match(menuHtml, /<input type="checkbox" value="owner-b"/)
+  assert.match(menuHtml, /data-facet-page="-1"/, "the filter pages its own list")
+  assert.match(menuHtml, /data-facet-search/, "and has its own search")
+  assert.doesNotMatch(menuHtml, /Все провайдеры/, "no extra 'all' row: unchecking clears the filter")
+  assert.match(nodes["skills-source-filter"].dataset.tip, /Фильтр по провайдеру/, "no provider is picked by default")
   // The next page holds the rest; the filter narrows the whole list, not one page.
-  vm.runInContext('skillsBrowse.page = 1; skillsBrowse.source = ""; browse()', sandbox)
+  vm.runInContext('skillsBrowse.page = 1; skillsBrowse.sources = new Set(); browse()', sandbox)
   assert.match(nodes["skills-search-results"].innerHTML, /skill-11/)
   assert.doesNotMatch(nodes["skills-search-results"].innerHTML, /skill-1<|skill-2<|skill-3</)
-  vm.runInContext('skillsBrowse.page = 0; skillsBrowse.source = "owner-b"; browse()', sandbox)
+  vm.runInContext('skillsBrowse.page = 0; skillsBrowse.sources = new Set(["owner-b"]); browse()', sandbox)
   assert.equal(nodes["skills-pager"].hidden, true, "one owner fits a page")
   assert.match(nodes["skills-search-results"].innerHTML, /skill-12/)
   assert.doesNotMatch(nodes["skills-search-results"].innerHTML, /skill-1</)
+  assert.match(nodes["skills-source-filter"].dataset.tip, /1/, "the button counts the picked providers")
 
   // A search replaces the popular list and keeps the same card markup.
   vm.runInContext(`setSearch([
