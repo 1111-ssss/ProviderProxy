@@ -201,13 +201,13 @@ pub(crate) fn build_chains(config: &Value) -> HashMap<String, Vec<Upstream>> {
 }
 
 /// The name a log shows for one attempt: the requested chain, with the real
-/// model in parentheses when they differ. A direct "provider/model" entry
-/// already names its model, so it stays as is.
-pub(crate) fn model_label(exposed: &str, model: &str) -> String {
+/// `provider/model` in parentheses when they differ. A direct "provider/model"
+/// entry already names its model, so it stays as is.
+pub(crate) fn model_label(exposed: &str, provider: &str, model: &str) -> String {
     if exposed == model || exposed.ends_with(&format!("/{model}")) {
         exposed.to_string()
     } else {
-        format!("{exposed} ({model})")
+        format!("{exposed} ({provider}/{model})")
     }
 }
 

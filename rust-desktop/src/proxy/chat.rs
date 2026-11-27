@@ -497,7 +497,7 @@ async fn send_attempt(
             format!(
                 "{exposed} → {}: {} — HTTP {}, попытка {attempt} из {UNUSABLE_ATTEMPTS}",
                 attempt_log_kind(chain, upstream),
-                model_label(exposed, &upstream.model),
+                model_label(exposed, &upstream.name, &upstream.model),
                 response.status().as_u16()
             ),
         );
@@ -767,7 +767,7 @@ async fn run_chain(
                         format!(
                             "{exposed} → {}: {} — {err}{}",
                             attempt_log_kind(&chain, upstream),
-                            model_label(&exposed, &upstream.model),
+                            model_label(&exposed, &upstream.name, &upstream.model),
                             failover_note(&chain, upstream)
                         ),
                     );
@@ -800,7 +800,7 @@ async fn run_chain(
                         format!(
                             "{exposed} → {}: {} — HTTP 400 (лимит), заблокирован{}",
                             attempt_log_kind(&chain, upstream),
-                            model_label(&exposed, &upstream.model),
+                            model_label(&exposed, &upstream.name, &upstream.model),
                             failover_note(&chain, upstream)
                         ),
                     );
@@ -815,7 +815,7 @@ async fn run_chain(
                         format!(
                             "{exposed} → {}: {} — HTTP 400, запрос не поддерживается{}",
                             attempt_log_kind(&chain, upstream),
-                            model_label(&exposed, &upstream.model),
+                            model_label(&exposed, &upstream.name, &upstream.model),
                             failover_note(&chain, upstream)
                         ),
                     );
@@ -833,7 +833,7 @@ async fn run_chain(
                         session.as_deref(),
                         format!(
                             "{exposed} → ошибка: {} — HTTP 400",
-                            model_label(&exposed, &upstream.model)
+                            model_label(&exposed, &upstream.name, &upstream.model)
                         ),
                     );
                     record_chain_uptime(&state, &exposed, false);
@@ -851,7 +851,7 @@ async fn run_chain(
                     format!(
                         "{exposed} → {}: {} — HTTP 400{}{}",
                         attempt_log_kind(&chain, upstream),
-                        model_label(&exposed, &upstream.model),
+                        model_label(&exposed, &upstream.name, &upstream.model),
                         if text.trim().is_empty() {
                             String::new()
                         } else {
@@ -885,7 +885,7 @@ async fn run_chain(
                     format!(
                         "{exposed} → {}: {} — HTTP {}, заблокирован{}",
                         attempt_log_kind(&chain, upstream),
-                        model_label(&exposed, &upstream.model),
+                        model_label(&exposed, &upstream.name, &upstream.model),
                         status.as_u16(),
                         failover_note(&chain, upstream)
                     ),
@@ -921,7 +921,7 @@ async fn run_chain(
                     format!(
                         "{exposed} → {}: {} — HTTP {}, заблокирован{}",
                         attempt_log_kind(&chain, upstream),
-                        model_label(&exposed, &upstream.model),
+                        model_label(&exposed, &upstream.name, &upstream.model),
                         status.as_u16(),
                         failover_note(&chain, upstream)
                     ),
@@ -940,7 +940,7 @@ async fn run_chain(
                     format!(
                         "{exposed} → {}: {} — HTTP {}{}",
                         attempt_log_kind(&chain, upstream),
-                        model_label(&exposed, &upstream.model),
+                        model_label(&exposed, &upstream.name, &upstream.model),
                         status.as_u16(),
                         failover_note(&chain, upstream)
                     ),
@@ -984,7 +984,7 @@ async fn run_chain(
                     session.as_deref(),
                     format!(
                         "{exposed} → ошибка: {} — HTTP {}",
-                        model_label(&exposed, &upstream.model),
+                        model_label(&exposed, &upstream.name, &upstream.model),
                         status.as_u16()
                     ),
                 );
@@ -1016,7 +1016,7 @@ async fn run_chain(
                             session.as_deref(),
                             format!(
                                 "{exposed} → ответ: {}",
-                                model_label(&exposed, &upstream.model)
+                                model_label(&exposed, &upstream.name, &upstream.model)
                             ),
                         );
                     }
@@ -1043,7 +1043,7 @@ async fn run_chain(
                             format!(
                                 "{exposed} → {}: {} — {err}, попытка {tries} из {UNUSABLE_ATTEMPTS}",
                                 attempt_log_kind(&chain, upstream),
-                                model_label(&exposed, &upstream.model)
+                                model_label(&exposed, &upstream.name, &upstream.model)
                             ),
                         );
                         // Same model again, right now: an empty answer is
@@ -1061,7 +1061,7 @@ async fn run_chain(
                         format!(
                             "{exposed} → {}: {} — {err}{}",
                             attempt_log_kind(&chain, upstream),
-                            model_label(&exposed, &upstream.model),
+                            model_label(&exposed, &upstream.name, &upstream.model),
                             failover_note(&chain, upstream)
                         ),
                     );

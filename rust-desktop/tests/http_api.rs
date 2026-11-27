@@ -1166,7 +1166,7 @@ async fn normal_failover_diagnostics_stay_out_of_the_answer_stream() {
             row["line"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("chain (m) — HTTP 502, заблокирован")
+                .contains("chain (broken/m) — HTTP 502, заблокирован")
         }),
         "details stay in the proxy logs, not the assistant response: {logs}"
     );

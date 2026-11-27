@@ -17,6 +17,22 @@ fn skills_dir(state: &AppState) -> PathBuf {
         .join("opencode/skills")
 }
 
+/// Every folder OpenCode (or a similar harness) may keep skills in. The first
+/// is the proxy's own; the others are shared harness folders the user already
+/// has. `PP_OPENCODE_SKILLS_DIR` still wins and means "only this folder", so a
+/// test can point the dialog at a temp directory.
+fn skills_roots(state: &AppState) -> Vec<PathBuf> {
+    if let Some(path) = std::env::var_os("PP_OPENCODE_SKILLS_DIR") {
+        return vec![PathBuf::from(path)];
+    }
+    let mut roots = vec![skills_dir(state)];
+    if let Some(home) = dirs::home_dir() {
+        roots.push(home.join(".agents/skills"));
+        roots.push(home.join(".claude/skills"));
+    }
+    roots
+}
+
 fn image_skill_path(state: &AppState) -> PathBuf {
     skills_dir(state).join("image-generation/SKILL.md")
 }
@@ -91,12 +107,32 @@ pub(crate) fn list_skills(root: &std::path::Path) -> Vec<Value> {
     skills
 }
 
+/// Read every root and merge the folders. The same folder name may exist in two
+/// harness folders; the first root wins so a skill is not listed twice.
+pub(crate) fn collect_skills(roots: &[PathBuf]) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    let mut skills = Vec::new();
+    for root in roots {
+        for skill in list_skills(root) {
+            if seen.insert(skill["folder"].as_str().unwrap_or_default().to_string()) {
+                skills.push(skill);
+            }
+        }
+    }
+    skills.sort_by(|a, b| {
+        let key = |v: &Value| v["name"].as_str().unwrap_or("").to_lowercase();
+        key(a).cmp(&key(b))
+    });
+    skills
+}
+
 pub(crate) async fn skills_get(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if !authorized(&state, &headers) {
         return json_error(StatusCode::UNAUTHORIZED, "bad proxy token");
     }
-    let root = skills_dir(&state);
-    Json(json!({ "root": root, "skills": list_skills(&root) })).into_response()
+    let roots = skills_roots(&state);
+    Json(json!({ "root": roots.first(), "roots": roots, "skills": collect_skills(&roots) }))
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +141,10 @@ pub(crate) struct SkillsSearchQuery {
 }
 
 const SKILLS_SH_API: &str = "https://skills.sh/api/search";
+/// All-time ranking, already sorted by installs. The page size is the server's
+/// 200; two pages are enough for a "popular" list with a provider filter.
+const SKILLS_SH_POPULAR: &str = "https://skills.sh/api/skills/all-time";
+const SKILLS_POPULAR_PAGES: u64 = 2;
 const ANTHROPIC_TREE_API: &str =
     "https://api.github.com/repos/anthropics/skills/git/trees/main?recursive=1";
 
@@ -118,21 +158,25 @@ static ANTHROPIC_CATALOG: std::sync::Mutex<Option<(Instant, Vec<String>)>> =
 pub(crate) fn skills_sh_results(payload: &Value) -> Vec<Value> {
     payload["skills"]
         .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let id = item["id"].as_str()?;
-                    Some(json!({
-                        "name": item["name"].as_str().unwrap_or(id),
-                        "source": item["source"].as_str().unwrap_or(id),
-                        "installs": item["installs"].as_u64(),
-                        "url": format!("https://skills.sh/{id}"),
-                    }))
-                })
-                .collect()
-        })
+        .map(|items| items.iter().filter_map(skills_sh_entry).collect())
         .unwrap_or_default()
+}
+
+/// One skills.sh skill as the GUI shows it. `id` is the registry path used both
+/// for the link and for deduplication across pages.
+fn skills_sh_entry(item: &Value) -> Option<Value> {
+    let name = item["name"].as_str()?;
+    let source = item["source"].as_str()?;
+    let id = item["id"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{source}/{name}"));
+    Some(json!({
+        "name": name,
+        "source": source,
+        "installs": item["installs"].as_u64(),
+        "url": format!("https://skills.sh/{id}"),
+    }))
 }
 
 /// Every `<name>/SKILL.md` under `skills/` in Anthropic's tree, filtered by the
@@ -229,6 +273,53 @@ pub(crate) async fn skills_search(
         return json_error(StatusCode::BAD_GATEWAY, "каталоги сейчас недоступны");
     }
     Json(json!({ "query": query, "results": results })).into_response()
+}
+
+/// "Браузер" tab, default view: the all-time ranking of skills.sh, most
+/// installed first. Two pages of the registry's 200 are merged and deduplicated:
+/// one page ends around 140k installs, which already leaves the list thin.
+pub(crate) async fn skills_popular(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&state, &headers) {
+        return json_error(StatusCode::UNAUTHORIZED, "bad proxy token");
+    }
+    let client = state.client.clone();
+    let mut results: Vec<Value> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut answered = false;
+    for page in 0..SKILLS_POPULAR_PAGES {
+        let url = format!("{SKILLS_SH_POPULAR}/{page}");
+        let Ok(response) = client
+            .get(&url)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+        else {
+            continue;
+        };
+        let Ok(payload) = response.json::<Value>().await else {
+            continue;
+        };
+        answered = true;
+        for entry in skills_sh_results(&payload) {
+            if seen.insert(format!("{}/{}", entry["source"], entry["name"])) {
+                results.push(entry);
+            }
+        }
+    }
+    if !answered {
+        return json_error(StatusCode::BAD_GATEWAY, "skills.sh сейчас недоступен");
+    }
+    // The registry answers sorted, but merging pages must not depend on that.
+    results.sort_by(|a, b| {
+        b["installs"]
+            .as_u64()
+            .unwrap_or(0)
+            .cmp(&a["installs"].as_u64().unwrap_or(0))
+    });
+    Json(json!({ "results": results })).into_response()
 }
 
 fn image_skill_status(state: &AppState) -> (PathBuf, bool, bool) {

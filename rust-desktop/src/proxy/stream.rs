@@ -698,7 +698,7 @@ pub(super) async fn stream_upstream_response(
                 session.as_deref(),
                 format!(
                     "{exposed} → ошибка: {} — ошибка потока: {message}",
-                    model_label(&exposed, &upstream_model)
+                    model_label(&exposed, &provider, &upstream_model)
                 ),
             );
             if released && stream_requested {
@@ -716,7 +716,7 @@ pub(super) async fn stream_upstream_response(
                     session.as_deref(),
                     format!(
                         "{exposed} → ошибка: {} — ошибка потока: {message}",
-                        model_label(&exposed, &upstream_model)
+                        model_label(&exposed, &provider, &upstream_model)
                     ),
                 );
                 if released && stream_requested {
@@ -738,7 +738,7 @@ pub(super) async fn stream_upstream_response(
                 session.as_deref(),
                 format!(
                     "{exposed} → свитч: {} — ответил пусто",
-                    model_label(&exposed, &upstream_model)
+                    model_label(&exposed, &provider, &upstream_model)
                 ),
             );
             if let Some(sender) = signal.take() {
@@ -756,7 +756,7 @@ pub(super) async fn stream_upstream_response(
                 session.as_deref(),
                 format!(
                     "{exposed} → ошибка: {} — ошибка потока: {message}",
-                    model_label(&exposed, &upstream_model)
+                    model_label(&exposed, &provider, &upstream_model)
                 ),
             );
             // The task that owned `tx` is gone, so report through the sender we

@@ -3,7 +3,9 @@ use super::config::{
     open_storage, public_config,
 };
 use super::metrics::{hour_stat, load_usage, model_stat, now_ms, tally_usage, USAGE_RETENTION_DAYS};
-use super::handlers::{anthropic_skill_names, list_skills, skill_frontmatter, skills_sh_results};
+use super::handlers::{
+    anthropic_skill_names, collect_skills, list_skills, skill_frontmatter, skills_sh_results,
+};
 use super::opencode::sync_agent_models;
 use super::routing::{build_chains, model_label, rank_chain, with_model};
 use super::server::{shutdown_running_instance, start_server};
@@ -206,11 +208,11 @@ fn builds_agent_tag_chain_from_enabled_tagged_models_only() {
 }
 
 #[test]
-fn log_labels_name_the_model_only_when_the_chain_hides_it() {
-    assert_eq!(model_label("aquadevs", "kimi-k3.1-pro"), "aquadevs (kimi-k3.1-pro)");
-    assert_eq!(model_label("a/direct", "direct"), "a/direct");
-    assert_eq!(model_label("a/new", "new"), "a/new");
-    assert_eq!(model_label("a/meta-llama/model", "meta-llama/model"), "a/meta-llama/model");
+fn log_labels_name_the_model_and_its_provider_only_when_the_chain_hides_them() {
+    assert_eq!(model_label("aquadevs", "deepseek", "kimi-k3.1-pro"), "aquadevs (deepseek/kimi-k3.1-pro)");
+    assert_eq!(model_label("a/direct", "a", "direct"), "a/direct");
+    assert_eq!(model_label("a/new", "a", "new"), "a/new");
+    assert_eq!(model_label("a/meta-llama/model", "a", "meta-llama/model"), "a/meta-llama/model");
 }
 
 #[test]
@@ -466,6 +468,67 @@ fn lifetime_totals_outlive_the_seven_day_window() {
     assert_eq!(reloaded.images_generated, 4);
     assert_eq!(reloaded.providers.get("alpha"), Some(&6));
     assert_eq!(reloaded.models.get("alpha/m1"), Some(&6));
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn uptime_keeps_a_rolling_day_and_survives_a_restart() {
+    let path = std::env::temp_dir().join(format!("provider-proxy-uptime-test-{}.db", now_ms()));
+    let storage = super::config::open_storage(&path).unwrap();
+    let state = AppState {
+        config_path: std::sync::Arc::new(path.clone()),
+        storage: std::sync::Arc::new(storage),
+        config: std::sync::Arc::new(std::sync::RwLock::new(json!({}))),
+        chains: std::sync::Arc::new(std::sync::RwLock::new(Default::default())),
+        cooldowns: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        uptime_bars: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        last_outcome: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        usage: std::sync::Arc::new(std::sync::Mutex::new(Usage::default())),
+        usage_history: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        usage_persisted: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        usage_day: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
+        lifetime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        client: reqwest::Client::new(),
+        port: 0,
+    };
+    super::metrics::record_model_uptime(&state, "alpha", "m1", true);
+    super::metrics::record_model_uptime(&state, "alpha", "m1", false);
+    super::metrics::record_chain_uptime(&state, "fast", true);
+    // An hour ago still counts; two days ago is outside the window.
+    let now = (now_ms() / 300_000) as i64;
+    {
+        let mut counters = state.uptime.lock().unwrap();
+        let day = counters.models.get_mut("alpha/m1").unwrap();
+        day.slots.insert(now - 6, super::metrics::UptimeBucket { ok: 3, total: 3 });
+        day.slots.insert(now - 700, super::metrics::UptimeBucket { ok: 5, total: 5 });
+    }
+    super::metrics::persist_uptime(&state);
+
+    // A fresh process reads the same blob: both windows keep their numbers and
+    // the slot older than a day is gone.
+    let storage = super::config::open_storage(&path).unwrap();
+    let reloaded = super::metrics::load_uptime(&storage);
+    let day = reloaded.models.get("alpha/m1").expect("the model is stored");
+    assert_eq!(day.slots.len(), 2, "the two-day-old slot was pruned on load");
+    assert_eq!(day.slots.get(&now).copied().unwrap_or_default().total, 2);
+    assert_eq!(day.slots[&(now - 6)].ok, 3, "the last hour is still there");
+    assert_eq!(reloaded.chains["fast"].slots[&now].ok, 1);
+
+    // The snapshot reports the rolling window, not a day that resets at midnight.
+    let state = AppState {
+        uptime: std::sync::Arc::new(std::sync::Mutex::new(reloaded)),
+        ..state
+    };
+    let snapshot = super::metrics::uptime_snapshot(&state);
+    assert_eq!(snapshot["models"]["alpha/m1"]["total"], 5);
+    assert_eq!(snapshot["models"]["alpha/m1"]["percent"], 80.0);
+    let cells = snapshot["models"]["alpha/m1"]["cells1h"].as_array().unwrap();
+    assert_eq!(cells.len(), 12);
+    assert_eq!(cells[11]["total"], 2, "the strip ends at the current slot");
+    assert_eq!(cells[5]["total"], 3, "and reaches an hour back");
     let _ = std::fs::remove_file(&path);
 }
 
@@ -1289,6 +1352,36 @@ fn lists_every_skill_folder_and_reads_its_frontmatter() {
 
     let missing = list_skills(&root.join("nope"));
     assert!(missing.is_empty(), "a missing root is an empty list, not a panic");
+
+    // Skills live in more than one harness folder; the list merges them.
+    let shared = root.join("shared");
+    fs::create_dir_all(shared.join("debugging")).unwrap();
+    fs::write(
+        shared.join("debugging/SKILL.md"),
+        "---\nname: debugging\n---\n",
+    )
+    .unwrap();
+    // A folder present in two roots is listed once, from the first root.
+    fs::create_dir_all(shared.join("alpha")).unwrap();
+    fs::write(
+        shared.join("alpha/SKILL.md"),
+        "---\nname: alpha-from-shared\n---\n",
+    )
+    .unwrap();
+    let merged = collect_skills(&[root.clone(), shared, root.join("nope")]);
+    let folders: Vec<&str> = merged
+        .iter()
+        .map(|s| s["folder"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        folders,
+        ["alpha", "debugging", "image-generation", "zeta"],
+        "every root is read once, in name order"
+    );
+    assert_eq!(
+        merged[0]["name"], "alpha",
+        "the first root wins for a folder present twice"
+    );
     fs::remove_dir_all(&root).unwrap();
 }
 

@@ -18,7 +18,7 @@ use super::{
     chat,
     config::{load_config, open_storage},
     handlers,
-    metrics::{load_lifetime, load_usage, push_log},
+    metrics::{load_lifetime, load_uptime, load_usage, push_log},
     routing::build_chains,
     types::{AppState, ServerHandle},
 };
@@ -131,6 +131,7 @@ pub fn start_server(
         });
     let (usage, usage_history, usage_day) = load_usage(&storage, &legacy_stats_path);
     let lifetime = load_lifetime(&storage);
+    let uptime = load_uptime(&storage);
     let state = AppState {
         config_path: Arc::new(config_path),
         storage,
@@ -143,7 +144,7 @@ pub fn start_server(
         usage_day: Arc::new(Mutex::new(usage_day)),
         lifetime: Arc::new(Mutex::new(lifetime)),
         lifetime_persisted: Arc::new(Mutex::new(None)),
-        uptime: Arc::new(Mutex::new(Default::default())),
+        uptime: Arc::new(Mutex::new(uptime)),
         uptime_bars: Arc::new(Mutex::new(HashMap::new())),
         last_outcome: Arc::new(Mutex::new(HashMap::new())),
         image_tasks: Arc::new(Mutex::new(HashMap::new())),
@@ -169,6 +170,7 @@ pub fn start_server(
             std::thread::sleep(std::time::Duration::from_secs(1));
             super::metrics::persist_usage(&persistence_state);
             super::metrics::persist_lifetime(&persistence_state);
+            super::metrics::persist_uptime(&persistence_state);
         })?;
 
     let app = router(state);
@@ -236,6 +238,10 @@ fn router(state: AppState) -> Router {
         .route(
             "/api/skills/search",
             get(handlers::skills_search),
+        )
+        .route(
+            "/api/skills/popular",
+            get(handlers::skills_popular),
         )
         .route(
             "/api/skills/image-generation",
