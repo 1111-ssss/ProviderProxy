@@ -921,18 +921,18 @@ function renderAgentChainPanel() {
     : emptyInlineHtml(query ? "ничего не найдено" : "цепочек пока нет")
 }
 
-/// What a tag actually covers: the chains and direct models that carry it. A
-/// tag alone says nothing about which model the agent will get.
+/// What a tag actually covers, split by kind so the picker can headline the
+/// two groups. A tag alone says nothing about which model the agent will get.
 function agentTagTargets(tag) {
   const chains = Object.entries(cfg.models ?? {})
     .filter(([, def]) => def?.enabled !== false && (def?.upstreams ?? []).length && (def?.tags ?? []).includes(tag))
-    .map(([name]) => `Цепочка · ${name}`)
+    .map(([name]) => name)
   const models = []
   for (const [provider, def] of Object.entries(cfg.opencodeModels ?? {})) {
     if (def?.enabled === false || !(def?.tags ?? []).includes(tag)) continue
     for (const id of directModelIds(provider, def)) models.push(`${provider}/${id}`)
   }
-  return [...chains, ...models]
+  return { chains, models }
 }
 
 function renderAgentTagPanel() {
@@ -941,16 +941,20 @@ function renderAgentTagPanel() {
   const pages = Math.max(1, Math.ceil(tags.length / AGENT_TAG_PAGE_SIZE))
   if (agentTagPage > pages - 1) agentTagPage = pages - 1
   const shown = tags.slice(agentTagPage * AGENT_TAG_PAGE_SIZE, (agentTagPage + 1) * AGENT_TAG_PAGE_SIZE)
+  const group = (label, names, kind) =>
+    `<span class="agent-tag-group"><span class="agent-tag-label">${label}</span>${names
+      .map((name) => `<span class="agent-tag-target" data-agent-pick="${kind}:${esc(name)}">${esc(name)}</span>`)
+      .join("")}</span>`
   $("agent-tag-list").innerHTML = shown.length
     ? shown.map((tag) => {
         const selected = agentSelection() === `tag:${tag}`
-        const targets = agentTagTargets(tag)
-        const list = targets.length
-          ? targets.map((name) => `<span class="agent-tag-target">${esc(name)}</span>`).join("")
-          : `<span class="agent-tag-target is-empty">нет моделей и цепочек с этим тегом</span>`
+        const { chains, models } = agentTagTargets(tag)
+        const body = chains.length || models.length
+          ? `${chains.length ? group("Цепочки", chains, "chain") : ""}${models.length ? group("Модели", models, "model") : ""}`
+          : `<span class="agent-tag-target is-empty">нет ни одной модели с этим тегом</span>`
         return `<button type="button" class="agent-tag-row${selected ? " is-selected" : ""}" data-agent-pick="tag:${esc(tag)}">
-          <span class="agent-tag-head"><span class="tag-chip" style="--tag-color:${tagColor(tag)}">${esc(tag)}</span><span class="agent-tag-count">${targets.length}</span></span>
-          <span class="agent-tag-targets">${list}</span>
+          <span class="agent-tag-head"><span class="tag-chip" style="--tag-color:${tagColor(tag)}">${esc(tag)}</span></span>
+          <span class="agent-tag-targets">${body}</span>
         </button>`
       }).join("")
     : emptyInlineHtml(query ? "ничего не найдено" : "тегов пока нет")
@@ -1296,6 +1300,9 @@ $("skills-search").oninput = () => {
 $("skills-source-filter").onclick = openSkillsSourceFilter
 $("skills-search-clear").onclick = () => {
   $("skills-search").value = ""
+  // Like every clear button here: it resets the facet too, not only the query.
+  skillsBrowse.sources.clear()
+  syncSkillsSourceFilter()
   skillsBrowse.mode = "popular"
   skillsBrowse.search = null
   skillsBrowse.page = 0

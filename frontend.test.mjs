@@ -2201,9 +2201,10 @@ test("the system agent picks default, chains, models or a tag chain", () => {
   // is a real choice rather than a silent reset.
   assert.equal(sandbox.label("chain:gone"), "Недоступно · chain:gone")
 
-  // The tag tab names what a tag covers: a tag is not a blind pick.
-  assert.equal(sandbox.tagTargets("cheap").join("|"), "Цепочка · fast-chain|p/model-a")
-  assert.equal(sandbox.tagTargets("missing").length, 0)
+  // The tag tab names what a tag covers, by kind: chains first, then models.
+  assert.deepEqual([...sandbox.tagTargets("cheap").chains], ["fast-chain"])
+  assert.deepEqual([...sandbox.tagTargets("cheap").models], ["p/model-a"])
+  assert.equal(sandbox.tagTargets("missing").chains.length + sandbox.tagTargets("missing").models.length, 0)
 
   // The one card writes the same value to all four agents OpenCode asks for.
   sandbox.set("model:p/model-a")
@@ -2306,6 +2307,10 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
   assert.match(nodes["skills-search-results"].innerHTML, /skill-12/)
   assert.doesNotMatch(nodes["skills-search-results"].innerHTML, /skill-1</)
   assert.match(nodes["skills-source-filter"].dataset.tip, /1/, "the button counts the picked providers")
+
+  // Clearing the search resets the facet too, like every other clear button.
+  vm.runInContext('skillsBrowse.sources = new Set(["owner-b"]); $("skills-search-clear").onclick()', sandbox)
+  assert.equal(nodes["skills-source-filter"].dataset.tip, "Фильтр по провайдеру", "the clear button drops the facet")
 
   // A search replaces the popular list and keeps the same card markup.
   vm.runInContext(`setSearch([

@@ -25,6 +25,7 @@
      control rule: a 38px-tall empty box with a tiny svg inside. */
   .agent-card .icon-action { display: inline-grid; place-items: center; flex: 0 0 auto; width: 38px; min-height: 38px; padding: 0; }
   .agent-card .icon-action svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .agent-card .icon-action[hidden] { display: none; }
   @media (max-width: 520px) {
     /* The value gets the whole line and wraps; buttons sit under it. */
     .agent-card-value { flex: 1 1 100%; white-space: normal; }
@@ -47,40 +48,39 @@
   .agent-chain:hover { border-color: var(--border-strong); }
   .agent-chain-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
   .agent-chain-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-chain-steps { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+  .agent-chain-steps { display: grid; gap: 4px; min-width: 0; justify-items: start; }
   .agent-chain-step { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 12px; }
   .agent-chain-step .n { color: var(--faint); font-variant-numeric: tabular-nums; }
   .agent-chain-step code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Tags are a list of names, not a row of tiny chips: the chip keeps its
      colour but the row is a full-width target. Each row also names what the
-     tag covers, so a tag is not a blind pick. */
+     tag covers, grouped by kind: chains first, then models. */
   .agent-tag-list { display: grid; gap: 6px; align-content: start; min-height: 60px; }
   .agent-tag-row { display: grid; gap: 6px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-soft); color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .agent-tag-row:hover { border-color: var(--border-strong); }
   .agent-tag-head { display: flex; align-items: center; gap: 8px; }
   .agent-tag-head .tag-chip { font-size: 13px; min-height: 26px; padding: 2px 12px; }
-  .agent-tag-count { margin-left: auto; color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .agent-tag-targets { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
-  .agent-tag-target { color: var(--muted); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-tag-target.is-empty { font-family: inherit; font-style: italic; }
+  .agent-tag-targets { display: grid; gap: 6px; min-width: 0; }
+  .agent-tag-group { display: grid; gap: 3px; justify-items: start; min-width: 0; }
+  .agent-tag-label { color: var(--faint); font-size: 11px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
+  .agent-tag-target { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .agent-tag-target.is-empty { background: none; padding: 0; font-family: inherit; font-style: italic; }
   #dlg-integrations-advanced { width: min(620px, calc(100vw - 28px)); }
   /* Skill dialog: two tabs, so the shared three-column strip would leave a gap. */
   #dlg-integrations-advanced .log-filter-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 14px; }
-  /* The pager shares the footer row with "Закрыть": it is about the list, not
-     a dialog button, so the actions strip is a two-ended row here. */
-  #dlg-integrations-advanced .dialog-actions { justify-content: space-between; align-items: center; gap: 12px; }
   .skills-panel[hidden] { display: none; }
   /* A skills folder holds a dozen entries; the list scrolls inside the dialog
-     instead of growing it past the window. */
-  .skills-panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; max-height: min(58vh, 440px); overflow: hidden; }
-  /* The field stays put; only the list scrolls. The gap is inside the list, so
-     the cards are separated whether it scrolls or not. */
+     instead of growing it past the window. The pager is the panel's third row:
+     it belongs to the browser list only, so the installed tab shows none. */
+  .skills-panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; max-height: min(58vh, 440px); overflow: hidden; }
+  /* The field and the pager stay put; only the list scrolls. The gap is inside
+     the list, so the cards are separated whether it scrolls or not. */
   #skills-installed-list, #skills-search-results { display: grid; gap: 8px; align-content: start; min-height: 0; overflow: auto; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
   #dlg-integrations-advanced .skill-card { padding: 10px 12px; gap: 6px; text-align: left; }
   #dlg-integrations-advanced .skill-card-head { align-items: baseline; }
-  /* One line with an ellipsis: the whole description is in the reader dialog,
-     and a wrapped paragraph pushed the path out of the card. */
-  #dlg-integrations-advanced .skill-card p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Two lines of the description as a preview: the reader dialog keeps the
+     whole text, the card only says what the skill is for. */
+  #dlg-integrations-advanced .skill-card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   #dlg-integrations-advanced .skill-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
   .skill-card { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 10px; background: var(--surface-soft); color: inherit; font: inherit; }
   .skill-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -97,9 +97,11 @@
   #dlg-skill-content { width: min(820px, calc(100vw - 28px)); }
   #dlg-skill-content #skill-content-path { margin: 6px 0 0; color: var(--faint); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
   .skill-body { margin: 0; padding: 10px 12px; max-height: min(58vh, 480px); overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
-  #skills-search-results { display: grid; gap: 8px; }
   .skill-card h4 { margin: 0; }
   .skill-card p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+  /* The catalog card has no local file to show; the source line doubles as the
+     meta row and the description wraps to two lines like an installed one. */
+  #skills-search-results .skill-card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .skill-path { color: var(--faint); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
   .skill-status { color: var(--muted); font-size: 12px; }
   .skill-status.is-ok { color: var(--success); }
