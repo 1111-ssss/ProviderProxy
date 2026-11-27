@@ -173,7 +173,7 @@ function uptimeRowHtml(label, bar, percent, window, answers, fallbackCells = [])
   ].filter(Boolean)
   const answerPercent = window === "1h" ? answers?.percent1h : answers?.percent24h
   const recorded = answerPercent != null
-    ? `<span class="uptime-row-answers" data-tip="${esc(`по ответам ${window === "1h" ? "за час" : "за сегодня"}: ${answers.ok} из ${answers.total}`)}">ответы ${answerPercent.toFixed(1)}%</span>`
+    ? `<span class="uptime-row-answers" data-tip="${esc(`по ответам ${window === "1h" ? "за час" : "за 24 часа"}: ${answers.ok} из ${answers.total}`)}">ответы ${answerPercent.toFixed(1)}%</span>`
     : ""
   return `<div class="uptime-row">
     <div class="uptime-row-head"><span class="uptime-row-name" data-tip="${esc(label)}">${esc(label)}</span><span class="uptime-row-numbers"><b class="uptime-row-percent ${uptimeKind(value)}" style="color:${uptimeColor(value)}">${value.toFixed(1)}%</b>${recorded}</span></div>
