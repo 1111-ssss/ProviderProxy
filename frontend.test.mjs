@@ -2210,8 +2210,8 @@ test("the skills dialog lists every skill folder, not only the bundled one", () 
   vm.createContext(sandbox)
   vm.runInContext(source + "\nthis.render = renderSkillsDialog; this.set = (list) => { skillsList = list }", sandbox)
   vm.runInContext(`set([
-    { name: "debugging", description: "Find the cause", path: "/s/debugging/SKILL.md", bundled: false },
-    { name: "image-generation", description: "", path: "/s/image-generation/SKILL.md", bundled: true },
+    { name: "debugging", description: "Find the cause", path: "/s/debugging/SKILL.md", content: "# debugging\\nsteps", bundled: false },
+    { name: "image-generation", description: "", path: "/s/image-generation/SKILL.md", content: "# image", bundled: true },
   ])`, sandbox)
   vm.runInContext("render()", sandbox)
   const html = panels.installed.innerHTML
@@ -2219,6 +2219,9 @@ test("the skills dialog lists every skill folder, not only the bundled one", () 
   assert.match(html, /Find the cause/, "its frontmatter description is shown")
   assert.match(html, /<h4>image-generation<\/h4>/, "the bundled skill is listed too")
   assert.match(html, /\/s\/debugging\/SKILL.md/, "each row keeps its path")
+  assert.match(html, /<details[^>]*class="skill-card"/, "a card expands instead of being a dead row")
+  assert.match(html, /# debugging/, "the SKILL.md body travels with the list")
+  assert.doesNotMatch(html, /установлен/, "the skills dialog does not claim the bundled skill is installed")
   assert.match(panels.browse.innerHTML, /в разработке/, "browser stays a placeholder")
 
   // An empty or unreadable folder is a message, not a blank panel.

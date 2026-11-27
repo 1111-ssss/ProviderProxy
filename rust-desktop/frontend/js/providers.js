@@ -919,16 +919,12 @@ function renderSkillsDialog() {
   } else {
     box.innerHTML = skillsList
       .map((skill) => {
-        // The bundled skill also answers whether its file matches the built-in copy.
-        // The image skill's own card reports whether its file still matches the
-        // bundled copy; until that request answers, no badge beats a wrong one.
-        const status = skill.bundled && imageSkillState.path
-          ? `<span class="skill-status ${imageSkillState.same ? "is-ok" : "is-warn"}">${imageSkillState.same ? "установлен" : "есть другая версия"}</span>`
-          : ""
+        // A native disclosure: opening a card needs no state to keep in sync.
         // The card clamps the description to two lines; a long one stays
         // readable through the shared hint on hover.
-        const tip = skill.description.length > 140 ? ` data-tip="${esc(skill.description)}"` : ""
-        return `<div class="skill-card"><div class="skill-card-head"><div><h4>${esc(skill.name)}</h4>${skill.description ? `<p${tip}>${esc(skill.description)}</p>` : ""}</div>${status}</div><div class="skill-path">${esc(skill.path)}</div></div>`
+        const description = skill.description ?? ""
+        const tip = description.length > 140 ? ` data-tip="${esc(description)}"` : ""
+        return `<details class="skill-card"><summary class="skill-card-head"><span><h4>${esc(skill.name)}</h4>${description ? `<p${tip}>${esc(description)}</p>` : ""}</span></summary><div class="skill-path">${esc(skill.path)}</div><pre class="skill-body">${esc(skill.content ?? "")}</pre></details>`
       })
       .join("")
   }

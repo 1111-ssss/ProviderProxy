@@ -38,7 +38,14 @@
   #dlg-integrations-advanced .skill-card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   #dlg-integrations-advanced .skill-card .row { align-items: center; }
   .skill-card { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 10px; background: var(--surface-soft); }
-  .skill-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .skill-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; cursor: pointer; }
+  .skill-card-head > span { flex: 1; min-width: 0; }
+  /* A flex summary hides the native marker, so the card shows its own. */
+  .skill-card-head::after { content: "▾"; color: var(--muted); font-size: 11px; }
+  .skill-card[open] .skill-card-head::after { content: "▴"; }
+  /* Opening a card shows the raw SKILL.md; long lines wrap instead of scrolling
+     the whole dialog sideways. */
+  .skill-body { margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
   .skill-card h4 { margin: 0; }
   .skill-card p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
   .skill-path { color: var(--faint); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }

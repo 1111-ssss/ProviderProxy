@@ -57,7 +57,9 @@ pub(crate) fn skill_frontmatter(content: &str, folder: &str) -> (String, String)
 }
 
 /// Every skill folder under `root` that has a readable `SKILL.md`, sorted by
-/// name. Kept path-in, path-out so a test can point it at a temp folder.
+/// name. The file body travels with the list so the dialog can expand a card
+/// without a second request. Kept path-in, path-out so a test can point it at a
+/// temp folder.
 pub(crate) fn list_skills(root: &std::path::Path) -> Vec<Value> {
     let mut skills = Vec::new();
     let Ok(entries) = fs::read_dir(root) else {
@@ -78,6 +80,7 @@ pub(crate) fn list_skills(root: &std::path::Path) -> Vec<Value> {
             "name": name,
             "description": description,
             "path": path,
+            "content": content,
             "bundled": folder == "image-generation",
         }));
     }

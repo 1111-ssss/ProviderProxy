@@ -1623,6 +1623,11 @@ async fn lists_skill_folders_from_the_skills_directory() {
     assert_eq!(names, ["debugging", "image-generation"]);
     assert_eq!(body["skills"][0]["description"], "Find the cause");
     assert_eq!(body["skills"][1]["bundled"], true);
+    assert_eq!(
+        body["skills"][0]["content"],
+        "---\nname: debugging\ndescription: \"Find the cause\"\n---\n# body\n",
+        "the list carries the SKILL.md body the dialog shows"
+    );
 }
 
 /// Three quiet retries, then a block: a model that keeps answering 502 is not

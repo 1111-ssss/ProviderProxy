@@ -1279,6 +1279,7 @@ fn lists_every_skill_folder_and_reads_its_frontmatter() {
     assert_eq!(skills[1]["bundled"], true);
     assert_eq!(skills[0]["bundled"], false);
     assert_eq!(skills[0]["folder"], "alpha", "the folder keeps the on-disk name");
+    assert!(skills[1]["content"].as_str().unwrap().contains("bundled"));
 
     // A file without frontmatter still lists under its folder name.
     assert_eq!(
