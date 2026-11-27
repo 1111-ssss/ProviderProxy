@@ -806,6 +806,7 @@ dlgModelSettings.addEventListener("close", () => {
 
 const dlgImageSettings = $("dlg-image-settings")
 const dlgSkills = $("dlg-integrations-advanced")
+const dlgSkillContent = $("dlg-skill-content")
 const dlgIntegrationAgents = $("dlg-integration-agents")
 const agentSettingIds = {
   "agent-compaction": "compaction",
@@ -919,16 +920,79 @@ function renderSkillsDialog() {
   } else {
     box.innerHTML = skillsList
       .map((skill) => {
-        // A native disclosure: opening a card needs no state to keep in sync.
         // The card clamps the description to two lines; a long one stays
         // readable through the shared hint on hover.
         const description = skill.description ?? ""
         const tip = description.length > 140 ? ` data-tip="${esc(description)}"` : ""
-        return `<details class="skill-card"><summary class="skill-card-head"><span><h4>${esc(skill.name)}</h4>${description ? `<p${tip}>${esc(description)}</p>` : ""}</span></summary><div class="skill-path">${esc(skill.path)}</div><pre class="skill-body">${esc(skill.content ?? "")}</pre></details>`
+        return `<button type="button" class="skill-card" data-skill-folder="${esc(skill.folder ?? "")}"><span class="skill-card-head"><span><h4>${esc(skill.name)}</h4>${description ? `<p${tip}>${esc(description)}</p>` : ""}</span><span class="skill-open">Читать</span></span><span class="skill-path">${esc(skill.path)}</span></button>`
       })
       .join("")
+    for (const card of box.querySelectorAll("[data-skill-folder]")) {
+      card.onclick = () => {
+        const skill = skillsList.find((item) => item.folder === card.dataset.skillFolder)
+        if (skill) openSkillContent(skill)
+      }
+    }
   }
-  dlgSkills.querySelector('[data-skills-panel="browse"]').innerHTML = emptyInlineHtml("в разработке")
+}
+
+/// The text lives in a dialog of its own: a SKILL.md is long, and the list keeps
+/// its scroll position while the file is read.
+function openSkillContent(skill) {
+  $("skill-content-title").textContent = skill.name ?? skill.folder ?? "Скилл"
+  $("skill-content-path").textContent = skill.path ?? ""
+  $("skill-content-body").textContent = skill.content ?? ""
+  dlgSkillContent.showModal()
+}
+
+let skillsSearchQuery = ""
+let skillsSearchResults = null
+let skillsSearchError = ""
+let skillsSearchSeq = 0
+
+async function runSkillsSearch() {
+  const query = $("skills-search").value.trim()
+  const box = $("skills-search-results")
+  if (query.length < 2) {
+    skillsSearchResults = null
+    box.innerHTML = emptyInlineHtml("введи хотя бы два символа")
+    return
+  }
+  const seq = ++skillsSearchSeq
+  box.innerHTML = `<div class="empty-inline">ищу…</div>`
+  try {
+    const response = await api(`/api/skills/search?q=${encodeURIComponent(query)}`)
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(apiErrorMessage(payload, `HTTP ${response.status}`))
+    // A slow answer for an older query must not overwrite a newer one.
+    if (seq !== skillsSearchSeq) return
+    skillsSearchResults = payload.results ?? []
+    skillsSearchError = ""
+  } catch (error) {
+    if (seq !== skillsSearchSeq) return
+    skillsSearchResults = []
+    skillsSearchError = imageSkillErrorMessage(error.message)
+  }
+  renderSkillsSearch()
+}
+
+function renderSkillsSearch() {
+  const box = $("skills-search-results")
+  if (!skillsSearchResults) {
+    box.innerHTML = emptyInlineHtml("поиск по skills.sh и anthropics/skills")
+  } else if (!skillsSearchResults.length) {
+    box.innerHTML = emptyInlineHtml(skillsSearchError || "ничего не найдено")
+  } else {
+    box.innerHTML = skillsSearchResults
+      .map((item) => `<div class="skill-card"><div class="skill-card-head"><div><h4>${esc(item.name)}</h4><p>${esc(item.source)}${item.installs ? ` · ${item.installs} установок` : ""}</p></div><a href="${esc(item.url)}" target="_blank" rel="noreferrer" class="skill-open">Открыть</a></div></div>`)
+      .join("")
+  }
+}
+
+$("skills-search").oninput = () => {
+  clearTimeout(skillsSearchQuery)
+  // One request per pause, not per keystroke: the registry has a rate limit.
+  skillsSearchQuery = setTimeout(runSkillsSearch, 350)
 }
 $("image-settings-cancel").onclick = () => dlgImageSettings.close()
 

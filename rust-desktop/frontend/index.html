@@ -774,7 +774,29 @@
         <button type="button" data-skills-tab="browse" role="tab" aria-selected="false">Браузер</button>
       </div>
       <div class="skills-panel" data-skills-panel="installed"></div>
-      <div class="skills-panel" data-skills-panel="browse" hidden></div>
+      <div class="skills-panel" data-skills-panel="browse" hidden>
+        <label class="search-field">
+          <span class="sr-only">Поиск по каталогам скиллов</span>
+          <input id="skills-search" type="search" placeholder="Поиск в skills.sh и anthropics/skills" autocomplete="off">
+        </label>
+        <div id="skills-search-results"></div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button value="close">Закрыть</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Диалог: содержимое скилла -->
+<dialog id="dlg-skill-content" aria-labelledby="skill-content-title">
+  <form method="dialog" class="dialog-form">
+    <div class="dialog-header">
+      <h3 id="skill-content-title">Скилл</h3>
+      <p id="skill-content-path"></p>
+    </div>
+    <div class="dialog-body">
+      <pre id="skill-content-body" class="skill-body"></pre>
     </div>
     <div class="dialog-actions">
       <button value="close">Закрыть</button>

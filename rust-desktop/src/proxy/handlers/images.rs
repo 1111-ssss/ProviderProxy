@@ -99,6 +99,138 @@ pub(crate) async fn skills_get(State(state): State<AppState>, headers: HeaderMap
     Json(json!({ "root": root, "skills": list_skills(&root) })).into_response()
 }
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct SkillsSearchQuery {
+    q: Option<String>,
+}
+
+const SKILLS_SH_API: &str = "https://skills.sh/api/search";
+const ANTHROPIC_TREE_API: &str =
+    "https://api.github.com/repos/anthropics/skills/git/trees/main?recursive=1";
+
+/// skills.sh searches a whole registry in one query. Anthropic's repo has no
+/// search endpoint, so its catalog is fetched once and kept for an hour: GitHub
+/// allows 60 unauthenticated calls an hour, which typing into the search field
+/// would use up in seconds.
+static ANTHROPIC_CATALOG: std::sync::Mutex<Option<(Instant, Vec<String>)>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn skills_sh_results(payload: &Value) -> Vec<Value> {
+    payload["skills"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item["id"].as_str()?;
+                    Some(json!({
+                        "name": item["name"].as_str().unwrap_or(id),
+                        "source": item["source"].as_str().unwrap_or(id),
+                        "installs": item["installs"].as_u64(),
+                        "url": format!("https://skills.sh/{id}"),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Every `<name>/SKILL.md` under `skills/` in Anthropic's tree, filtered by the
+/// query in the name only: the repository has no per-skill description to match.
+pub(crate) fn anthropic_skill_names(payload: &Value, query: &str) -> Vec<String> {
+    let query = query.to_lowercase();
+    payload["tree"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["path"].as_str())
+                .filter_map(|path| path.strip_prefix("skills/")?.strip_suffix("/SKILL.md"))
+                .filter(|name| name.to_lowercase().contains(&query))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn anthropic_catalog(client: &reqwest::Client) -> Vec<String> {
+    if let Ok(cache) = ANTHROPIC_CATALOG.lock() {
+        if let Some((at, names)) = cache.as_ref() {
+            if at.elapsed() < Duration::from_secs(3600) {
+                return names.clone();
+            }
+        }
+    }
+    let Ok(response) = client
+        .get(ANTHROPIC_TREE_API)
+        .header("user-agent", "provider-proxy")
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    let Ok(payload) = response.json::<Value>().await else {
+        return Vec::new();
+    };
+    let names = anthropic_skill_names(&payload, "");
+    if let Ok(mut cache) = ANTHROPIC_CATALOG.lock() {
+        *cache = Some((Instant::now(), names.clone()));
+    }
+    names
+}
+
+/// "Браузер" tab: one query across two ready catalogs. The proxy makes the calls
+/// because skills.sh sends no CORS headers, so the page cannot read it.
+pub(crate) async fn skills_search(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<SkillsSearchQuery>,
+) -> Response {
+    if !authorized(&state, &headers) {
+        return json_error(StatusCode::UNAUTHORIZED, "bad proxy token");
+    }
+    let query = query.q.unwrap_or_default().trim().to_string();
+    if query.chars().count() < 2 {
+        return json_error(StatusCode::BAD_REQUEST, "запрос короче двух символов");
+    }
+    let client = state.client.clone();
+    let mut results = Vec::new();
+    let mut answered = false;
+    if let Ok(response) = client
+        .get(SKILLS_SH_API)
+        .query(&[("q", query.as_str())])
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+    {
+        if let Ok(payload) = response.json::<Value>().await {
+            results.extend(skills_sh_results(&payload));
+            answered = true;
+        }
+    }
+    let catalog = anthropic_catalog(&client).await;
+    answered |= !catalog.is_empty();
+    let needle = query.to_lowercase();
+    results.extend(
+        catalog
+            .into_iter()
+            .filter(|name| name.to_lowercase().contains(&needle))
+            .map(|name| {
+                json!({
+                    "name": name,
+                    "source": "anthropics/skills",
+                    "installs": null,
+                    "url": format!("https://github.com/anthropics/skills/blob/main/skills/{name}/SKILL.md"),
+                })
+            }),
+    );
+    if !answered {
+        return json_error(StatusCode::BAD_GATEWAY, "каталоги сейчас недоступны");
+    }
+    Json(json!({ "query": query, "results": results })).into_response()
+}
+
 fn image_skill_status(state: &AppState) -> (PathBuf, bool, bool) {
     let path = image_skill_path(state);
     let installed = path.is_file();

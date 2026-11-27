@@ -2078,7 +2078,7 @@ test("the tag registry searches and pages without losing the row it edits", () =
   assert.match(first.list.innerHTML, /ничего не найдено/)
 })
 
-test("the skills dialog lists installed skills and keeps a placeholder browser", () => {
+test("the skills dialog lists installed skills and searches the catalogs", () => {
   const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
   assert.match(indexHtml, /id="integrations-advanced"[^>]*>Управление скиллами</, "the button names skill management")
   assert.match(indexHtml, /id="integrations-agents"[^>]*>Управление агентами</)
@@ -2097,7 +2097,9 @@ test("the skills dialog lists installed skills and keeps a placeholder browser",
   assert.match(indexHtml, /data-skills-tab="installed"[^>]*>Установленные</)
   assert.match(indexHtml, /data-skills-tab="browse"[^>]*>Браузер</)
   const dialog = providers.slice(providers.indexOf("function renderSkillsDialog"), providers.indexOf('$("image-settings-cancel")'))
-  assert.match(dialog, /emptyInlineHtml\("в разработке"\)/, "the browser tab is a placeholder")
+  assert.match(dialog, /\/api\/skills\/search/, "the browser tab searches the catalogs")
+  assert.match(dialog, /skills\.sh/, "skills.sh is one of the sources")
+  assert.match(indexHtml, /id="dlg-skill-content"/, "a skill opens in a dialog of its own")
   // The image skill lives in the Opencode card again; the dialog lists it too,
   // so both copies must follow the same state.
   assert.match(indexHtml, /id="oc-preview"[\s\S]*image-skill-install/, "the card carries the install button")
@@ -2190,28 +2192,42 @@ test("each agent setting offers default, chains, models and a tag chain", () => 
   assert.match(sandbox.options("gone"), /value="gone" selected>Недоступно · gone/)
 })
 
-test("the skills dialog lists every skill folder, not only the bundled one", () => {
+test("the skills dialog lists every skill folder and reads one in a dialog", () => {
   const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
   const source = providers.slice(providers.indexOf("let skillsList = null"), providers.indexOf('$("image-settings-cancel")'))
   const panels = { installed: {}, browse: {} }
+  // The real DOM turns the markup into elements; the fake panel reads the
+  // folders back out so the click wiring is still exercised.
+  for (const panel of Object.values(panels)) {
+    panel.querySelectorAll = () => [...String(panel.innerHTML).matchAll(/data-skill-folder="([^"]*)"/g)]
+      .map(([, folder]) => ({ dataset: { skillFolder: folder } }))
+  }
   const dialog = {
     open: true,
     querySelector: (selector) => panels[selector.includes("installed") ? "installed" : "browse"],
   }
+  const nodes = {}
   const sandbox = {
     api: async () => ({ ok: true, json: async () => ({ skills: [] }) }),
     apiErrorMessage: (payload, fallback) => fallback,
     imageSkillErrorMessage: (message) => message,
     imageSkillState: {},
     emptyInlineHtml: (message) => `<div class="empty-inline">${message}</div>`,
-    esc: (s) => String(s ?? ""),
+    esc: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]),
     dlgSkills: dialog,
+    dlgSkillContent: { shown: 0, showModal() { this.shown += 1 } },
+    clearTimeout: () => {},
+    setTimeout: () => 0,
+    $: (id) => (nodes[id] ??= { id, value: "", textContent: "", innerHTML: "" }),
   }
   vm.createContext(sandbox)
-  vm.runInContext(source + "\nthis.render = renderSkillsDialog; this.set = (list) => { skillsList = list }", sandbox)
+  vm.runInContext(
+    source + "\nthis.render = renderSkillsDialog; this.open = openSkillContent; this.search = renderSkillsSearch; this.set = (l) => { skillsList = l }; this.setResults = (r, e) => { skillsSearchResults = r; skillsSearchError = e }",
+    sandbox,
+  )
   vm.runInContext(`set([
-    { name: "debugging", description: "Find the cause", path: "/s/debugging/SKILL.md", content: "# debugging\\nsteps", bundled: false },
-    { name: "image-generation", description: "", path: "/s/image-generation/SKILL.md", content: "# image", bundled: true },
+    { folder: "debugging", name: "debugging", description: "Find the cause", path: "/s/debugging/SKILL.md", content: "# debugging\\nsteps", bundled: false },
+    { folder: "image-generation", name: "image-generation", description: "", path: "/s/image-generation/SKILL.md", content: "# image", bundled: true },
   ])`, sandbox)
   vm.runInContext("render()", sandbox)
   const html = panels.installed.innerHTML
@@ -2219,10 +2235,28 @@ test("the skills dialog lists every skill folder, not only the bundled one", () 
   assert.match(html, /Find the cause/, "its frontmatter description is shown")
   assert.match(html, /<h4>image-generation<\/h4>/, "the bundled skill is listed too")
   assert.match(html, /\/s\/debugging\/SKILL.md/, "each row keeps its path")
-  assert.match(html, /<details[^>]*class="skill-card"/, "a card expands instead of being a dead row")
-  assert.match(html, /# debugging/, "the SKILL.md body travels with the list")
+  assert.match(html, /<button[^>]*class="skill-card"/, "a card is a button that opens the reader")
+  assert.doesNotMatch(html, /# debugging/, "the body is not printed into the list")
   assert.doesNotMatch(html, /установлен/, "the skills dialog does not claim the bundled skill is installed")
-  assert.match(panels.browse.innerHTML, /в разработке/, "browser stays a placeholder")
+
+  // The reader dialog gets the file body as text, not as markup.
+  vm.runInContext(`open({ name: "debugging", path: "/s/debug.md", content: "# <b>hi</b>" })`, sandbox)
+  assert.equal(nodes["skill-content-title"].textContent, "debugging")
+  assert.equal(nodes["skill-content-path"].textContent, "/s/debug.md")
+  assert.equal(nodes["skill-content-body"].textContent, "# <b>hi</b>")
+  assert.equal(sandbox.dlgSkillContent.shown, 1, "reading a skill opens its own dialog")
+
+  // The browser tab shows results from the catalog, with a link per skill.
+  vm.runInContext(`setResults([
+    { name: "webapp-testing", source: "anthropics/skills", installs: 216090, url: "https://skills.sh/x" },
+    { name: "claude-api", source: "anthropics/skills", installs: null, url: "https://github.com/x" },
+  ], ""); search()`, sandbox)
+  const results = nodes["skills-search-results"].innerHTML
+  assert.match(results, /webapp-testing/, "a search hit is listed")
+  assert.match(results, /216090 установок/, "the install count is shown when known")
+  assert.match(results, /href="https:\/\/skills\.sh\/x"/, "each hit links to its catalog page")
+  vm.runInContext("setResults([], 'каталоги сейчас недоступны'); search()", sandbox)
+  assert.match(nodes["skills-search-results"].innerHTML, /каталоги сейчас недоступны/)
 
   // An empty or unreadable folder is a message, not a blank panel.
   vm.runInContext("set([]); render()", sandbox)

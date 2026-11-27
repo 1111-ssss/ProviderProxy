@@ -3,7 +3,7 @@ use super::config::{
     open_storage, public_config,
 };
 use super::metrics::{hour_stat, load_usage, model_stat, now_ms, tally_usage, USAGE_RETENTION_DAYS};
-use super::handlers::{list_skills, skill_frontmatter};
+use super::handlers::{anthropic_skill_names, list_skills, skill_frontmatter, skills_sh_results};
 use super::opencode::sync_agent_models;
 use super::routing::{build_chains, model_label, rank_chain, with_model};
 use super::server::{shutdown_running_instance, start_server};
@@ -1290,4 +1290,38 @@ fn lists_every_skill_folder_and_reads_its_frontmatter() {
     let missing = list_skills(&root.join("nope"));
     assert!(missing.is_empty(), "a missing root is an empty list, not a panic");
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// The browser tab shows two catalogs as one list, so both parsers are checked
+/// against the shapes the real endpoints return.
+#[test]
+fn search_parsers_read_both_catalogs() {
+    let registry = json!({
+        "query": "test",
+        "skills": [
+            { "id": "anthropics/skills/webapp-testing", "source": "anthropics/skills", "name": "webapp-testing", "installs": 216090 },
+            { "id": "obra/superpowers/tdd", "source": "obra/superpowers", "name": "tdd" }
+        ]
+    });
+    let hits = skills_sh_results(&registry);
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["name"], "webapp-testing");
+    assert_eq!(hits[0]["installs"], 216090);
+    assert_eq!(hits[0]["url"], "https://skills.sh/anthropics/skills/webapp-testing");
+    assert_eq!(hits[1]["installs"], Value::Null, "a count is optional");
+    assert!(skills_sh_results(&json!({})).is_empty(), "an error body is an empty list");
+
+    // GitHub answers with a whole tree; only skill entry points count.
+    let tree = json!({ "tree": [
+        { "path": "skills/webapp-testing/SKILL.md" },
+        { "path": "skills/claude-api/SKILL.md" },
+        { "path": "skills/webapp-testing/reference/notes.md" },
+        { "path": "README.md" }
+    ] });
+    assert_eq!(
+        anthropic_skill_names(&tree, "webapp"),
+        ["webapp-testing"],
+        "the query filters by skill name"
+    );
+    assert_eq!(anthropic_skill_names(&tree, "").len(), 2, "the empty query is the catalog");
 }

@@ -234,6 +234,10 @@ fn router(state: AppState) -> Router {
             get(handlers::skills_get),
         )
         .route(
+            "/api/skills/search",
+            get(handlers::skills_search),
+        )
+        .route(
             "/api/skills/image-generation",
             get(handlers::image_skill_get).post(handlers::image_skill_install),
         )

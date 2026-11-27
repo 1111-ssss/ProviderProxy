@@ -30,22 +30,28 @@
   .skills-panel[hidden] { display: none; }
   /* A skills folder holds a dozen entries; the list scrolls inside the dialog
      instead of growing it past the window. */
-  .skills-panel { display: grid; gap: 8px; max-height: min(58vh, 440px); overflow: auto; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
-  #dlg-integrations-advanced .skill-card { padding: 10px 12px; gap: 6px; }
+  .skills-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: min(58vh, 440px); overflow: auto; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+  #dlg-integrations-advanced .skill-card { padding: 10px 12px; gap: 6px; text-align: left; }
   #dlg-integrations-advanced .skill-card-head { align-items: baseline; }
-  /* A description is a paragraph of prose in the frontmatter; two lines say what
-     the skill is for, the whole thing would push every other skill out of view. */
-  #dlg-integrations-advanced .skill-card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  #dlg-integrations-advanced .skill-card .row { align-items: center; }
-  .skill-card { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 10px; background: var(--surface-soft); }
-  .skill-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; cursor: pointer; }
+  /* One line with an ellipsis: the whole description is in the reader dialog,
+     and a wrapped paragraph pushed the path out of the card. */
+  #dlg-integrations-advanced .skill-card p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #dlg-integrations-advanced .skill-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
+  .skill-card { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 10px; background: var(--surface-soft); color: inherit; font: inherit; }
+  .skill-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
   .skill-card-head > span { flex: 1; min-width: 0; }
-  /* A flex summary hides the native marker, so the card shows its own. */
-  .skill-card-head::after { content: "▾"; color: var(--muted); font-size: 11px; }
-  .skill-card[open] .skill-card-head::after { content: "▴"; }
-  /* Opening a card shows the raw SKILL.md; long lines wrap instead of scrolling
-     the whole dialog sideways. */
-  .skill-body { margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  .skill-open { flex: none; color: var(--accent); font-size: 12px; text-decoration: none; white-space: nowrap; }
+  /* A card in the list is a button, so it shows the pointer a link would. */
+  /* A button sizes to its content by default, and a long path then pushes the
+     card past the dialog; min-width:0 lets the grid column win. */
+  button.skill-card { cursor: pointer; width: 100%; min-width: 0; overflow: hidden; grid-template-columns: minmax(0, 1fr); }
+  button.skill-card:hover { border-color: var(--accent); }
+  /* The reader dialog shows the raw SKILL.md; long lines wrap instead of
+     scrolling the whole dialog sideways. */
+  #dlg-skill-content { width: min(820px, calc(100vw - 28px)); }
+  #dlg-skill-content #skill-content-path { margin: 6px 0 0; color: var(--faint); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .skill-body { margin: 0; padding: 10px 12px; max-height: min(58vh, 480px); overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+  #skills-search-results { display: grid; gap: 8px; }
   .skill-card h4 { margin: 0; }
   .skill-card p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
   .skill-path { color: var(--faint); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
