@@ -2083,13 +2083,17 @@ test("the skills dialog lists installed skills and searches the catalogs", () =>
   assert.match(indexHtml, /id="integrations-advanced"[^>]*>Управление скиллами</, "the button names skill management")
   assert.match(indexHtml, /id="integrations-agents"[^>]*>Управление агентами</)
   assert.match(indexHtml, /class="integration-management"[\s\S]*id="integrations-advanced"[\s\S]*id="integrations-agents"/)
-  for (const agent of ["compaction", "explore", "title", "summary"]) {
-    assert.match(indexHtml, new RegExp(`id="agent-${agent}"`))
+  // One system agent instead of four per-task selects.
+  assert.match(indexHtml, /id="agent-system-value"/, "the card shows the current value")
+  assert.match(indexHtml, /id="agent-system-pick"[^>]*>Выбрать модель</)
+  assert.match(indexHtml, /id="agent-system-reset"[^>]*hidden/, "the reset button only appears on a custom value")
+  for (const tab of ["model", "chain", "tag"]) {
+    assert.match(indexHtml, new RegExp(`data-agent-tab="${tab}"`), `the picker has a ${tab} tab`)
   }
+  assert.doesNotMatch(indexHtml, /id="agent-compaction"/, "the four selects are gone")
   assert.match(indexHtml, /Основная модель сессии не меняется/)
-  assert.match(providers, /cfg\.opencodeAgentModels\[key\] = value/)
+  assert.match(providers, /const AGENT_NAMES = \["compaction", "explore", "title", "summary"\]/, "all four agents still get the model")
   assert.match(providers, /tag:\$\{tag\}/)
-  assert.match(providers, /Цепочка из всех моделей с тегом/)
   // The settings page has its own folded "Расширенные настройки" now.
   assert.doesNotMatch(indexHtml, /class="search-menu[\s\S]*Расширенные настройки/)
   assert.match(indexHtml, /<details class="settings-block wide settings-advanced">/)
@@ -2098,7 +2102,10 @@ test("the skills dialog lists installed skills and searches the catalogs", () =>
   assert.match(indexHtml, /data-skills-tab="browse"[^>]*>Браузер</)
   const dialog = providers.slice(providers.indexOf("function renderSkillsDialog"), providers.indexOf('$("image-settings-cancel")'))
   assert.match(dialog, /\/api\/skills\/search/, "the browser tab searches the catalogs")
+  assert.match(dialog, /\/api\/skills\/popular/, "and opens on the popular list")
   assert.match(dialog, /skills\.sh/, "skills.sh is one of the sources")
+  assert.match(indexHtml, /id="skills-installed-search"/, "the installed tab has its own search")
+  assert.match(indexHtml, /id="skills-source-filter"[^>]*class="search-filter"/, "the provider filter sits in the search field")
   assert.match(indexHtml, /id="dlg-skill-content"/, "a skill opens in a dialog of its own")
   // The image skill lives in the Opencode card again; the dialog lists it too,
   // so both copies must follow the same state.
@@ -2154,16 +2161,17 @@ test("the images panel renders its tiles from the day's image entries", () => {
   assert.ok(declared < used, "and before the tiles that use them")
 })
 
-test("each agent setting offers default, chains, models and a tag chain", () => {
+test("the system agent picks default, chains, models or a tag chain", () => {
   const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
   const source = providers.slice(
-    providers.indexOf("function agentModelOptions"),
+    providers.indexOf("const AGENT_NAMES"),
     providers.indexOf('$("integrations-agents").onclick'),
   )
   const sandbox = {
     esc: (s) => String(s ?? ""),
     directModelIds: (provider, definition) => definition.models ?? [],
     tagRegistryNames: () => ["cheap"],
+    save: () => {},
     cfg: {
       models: {
         "fast-chain": { upstreams: [{ provider: "p", model: "m" }] },
@@ -2173,56 +2181,56 @@ test("each agent setting offers default, chains, models and a tag chain", () => 
         p: { models: ["model-a"] },
         off: { enabled: false, models: ["model-b"] },
       },
-      opencodeAgentModels: { compaction: "chain:fast-chain", summary: "gone" },
+      opencodeAgentModels: { compaction: "chain:fast-chain", explore: "chain:fast-chain", title: "chain:fast-chain", summary: "chain:fast-chain" },
     },
   }
   vm.createContext(sandbox)
-  vm.runInContext(source + "\nthis.options = agentModelOptions", sandbox)
-  // The list obeys the same visibility rules as the OpenCode map: a disabled
-  // chain or provider is not offered.
-  const html = sandbox.options("chain:fast-chain")
-  assert.match(html, /По умолчанию OpenCode/)
-  assert.match(html, /value="chain:fast-chain" selected>Цепочка · fast-chain/)
-  assert.match(html, /value="model:p\/model-a">Модель · p\/model-a/)
-  assert.match(html, /value="tag:cheap">Тег · cheap/)
-  assert.doesNotMatch(html, /off-chain|model-b/)
+  vm.runInContext(source + "\nthis.options = agentSelectionOptions; this.label = agentSelectionLabel; this.value = agentSelection; this.set = setAgentSelection", sandbox)
+  const options = Object.fromEntries(sandbox.options())
+  // Same visibility rules as the OpenCode map: a disabled chain or provider is
+  // not offered.
+  assert.equal(options["chain:fast-chain"], "Цепочка · fast-chain")
+  assert.equal(options["model:p/model-a"], "Модель · p/model-a")
+  assert.equal(options["tag:cheap"], "Тег · cheap")
+  assert.equal(options["chain:off-chain"], undefined)
+  assert.equal(options["model:off/model-b"], undefined)
 
+  assert.equal(sandbox.label("chain:fast-chain"), "Цепочка · fast-chain")
+  assert.equal(sandbox.label("default"), "По умолчанию OpenCode")
   // A selection that disappeared from the config stays visible, so "default"
   // is a real choice rather than a silent reset.
-  assert.match(sandbox.options("gone"), /value="gone" selected>Недоступно · gone/)
+  assert.equal(sandbox.label("chain:gone"), "Недоступно · chain:gone")
+
+  // The one card writes the same value to all four agents OpenCode asks for.
+  sandbox.set("model:p/model-a")
+  assert.deepEqual(sandbox.cfg.opencodeAgentModels, { compaction: "model:p/model-a", explore: "model:p/model-a", title: "model:p/model-a", summary: "model:p/model-a" })
+  sandbox.set("default")
+  assert.equal(sandbox.cfg.opencodeAgentModels, undefined, "resetting removes the whole map")
 })
 
 test("the skills dialog lists every skill folder and reads one in a dialog", () => {
   const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
   const source = providers.slice(providers.indexOf("let skillsList = null"), providers.indexOf('$("image-settings-cancel")'))
-  const panels = { installed: {}, browse: {} }
-  // The real DOM turns the markup into elements; the fake panel reads the
-  // folders back out so the click wiring is still exercised.
-  for (const panel of Object.values(panels)) {
-    panel.querySelectorAll = () => [...String(panel.innerHTML).matchAll(/data-skill-folder="([^"]*)"/g)]
-      .map(([, folder]) => ({ dataset: { skillFolder: folder } }))
-  }
-  const dialog = {
-    open: true,
-    querySelector: (selector) => panels[selector.includes("installed") ? "installed" : "browse"],
-  }
+  const dialog = { open: true, querySelector: () => ({}) }
   const nodes = {}
+  let menu = []
   const sandbox = {
     api: async () => ({ ok: true, json: async () => ({ skills: [] }) }),
     apiErrorMessage: (payload, fallback) => fallback,
     imageSkillErrorMessage: (message) => message,
     imageSkillState: {},
     emptyInlineHtml: (message) => `<div class="empty-inline">${message}</div>`,
+    openSearchMenu: (anchor, items) => { menu = items },
     esc: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]),
     dlgSkills: dialog,
     dlgSkillContent: { shown: 0, showModal() { this.shown += 1 } },
     clearTimeout: () => {},
     setTimeout: () => 0,
-    $: (id) => (nodes[id] ??= { id, value: "", textContent: "", innerHTML: "" }),
+    $: (id) => (nodes[id] ??= { id, value: "", textContent: "", innerHTML: "", hidden: false, dataset: {}, querySelectorAll: () => [], classList: { toggle() {} } }),
   }
   vm.createContext(sandbox)
   vm.runInContext(
-    source + "\nthis.render = renderSkillsDialog; this.open = openSkillContent; this.search = renderSkillsSearch; this.set = (l) => { skillsList = l }; this.setResults = (r, e) => { skillsSearchResults = r; skillsSearchError = e }",
+    source + "\nthis.render = renderSkillsDialog; this.open = openSkillContent; this.browse = renderSkillsSearch; this.menu = openSkillsSourceFilter; this.setInstalledQuery = (q) => { skillsInstalledQuery = q }; this.set = (l) => { skillsList = l }; this.setPopular = (r, e) => { skillsPopular = r; skillsBrowse = { mode: \"popular\", page: 0, source: \"\", search: null, error: e ?? \"\" } }; this.setSearch = (r, e) => { skillsBrowse = { mode: \"search\", page: 0, source: \"\", search: r, error: e ?? \"\" } }",
     sandbox,
   )
   vm.runInContext(`set([
@@ -2230,7 +2238,7 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
     { folder: "image-generation", name: "image-generation", description: "", path: "/s/image-generation/SKILL.md", content: "# image", bundled: true },
   ])`, sandbox)
   vm.runInContext("render()", sandbox)
-  const html = panels.installed.innerHTML
+  const html = nodes["skills-installed-list"].innerHTML
   assert.match(html, /<h4>debugging<\/h4>/, "a skill that is not image-generation is listed")
   assert.match(html, /Find the cause/, "its frontmatter description is shown")
   assert.match(html, /<h4>image-generation<\/h4>/, "the bundled skill is listed too")
@@ -2238,6 +2246,15 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
   assert.match(html, /<button[^>]*class="skill-card"/, "a card is a button that opens the reader")
   assert.doesNotMatch(html, /# debugging/, "the body is not printed into the list")
   assert.doesNotMatch(html, /установлен/, "the skills dialog does not claim the bundled skill is installed")
+  assert.doesNotMatch(html, />Читать</, "the card needs no extra label: the whole card opens it")
+
+  // The installed tab has its own search over names, folders and descriptions.
+  vm.runInContext('setInstalledQuery("image"); render()', sandbox)
+  assert.match(nodes["skills-installed-list"].innerHTML, /image-generation/)
+  assert.doesNotMatch(nodes["skills-installed-list"].innerHTML, /<h4>debugging<\/h4>/)
+  vm.runInContext('setInstalledQuery("nothing-like-this"); render()', sandbox)
+  assert.match(nodes["skills-installed-list"].innerHTML, /ничего не найдено/)
+  vm.runInContext('setInstalledQuery(""); render()', sandbox)
 
   // The reader dialog gets the file body as text, not as markup.
   vm.runInContext(`open({ name: "debugging", path: "/s/debug.md", content: "# <b>hi</b>" })`, sandbox)
@@ -2246,23 +2263,53 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
   assert.equal(nodes["skill-content-body"].textContent, "# <b>hi</b>")
   assert.equal(sandbox.dlgSkillContent.shown, 1, "reading a skill opens its own dialog")
 
-  // The browser tab shows results from the catalog, with a link per skill.
-  vm.runInContext(`setResults([
+  // The browser tab opens on the popular list: 10 per page, a provider filter
+  // from the owners, and a pager that walks the rest.
+  const popular = Array.from({ length: 12 }, (_, i) => ({
+    name: `skill-${i + 1}`,
+    source: i < 11 ? "owner-a/repo" : "owner-b/repo",
+    installs: 1000 - i,
+    url: `https://skills.sh/skill-${i + 1}`,
+  }))
+  vm.runInContext(`setPopular(${JSON.stringify(popular)}); browse()`, sandbox)
+  const first = nodes["skills-search-results"].innerHTML
+  assert.match(first, /skill-1/, "the first popular page is listed")
+  assert.doesNotMatch(first, /skill-11/, "the eleventh waits for the next page")
+  assert.match(first, /href="https:\/\/skills\.sh\/skill-1"/, "each hit links to its catalog page")
+  assert.match(first, /1000 установок/, "the install count is shown")
+  assert.equal(nodes["skills-pager"].hidden, false, "twelve hits need a pager")
+  // The provider filter is a menu on the search field, like on the other tabs.
+  vm.runInContext("menu()", sandbox)
+  assert.equal(menu.map((item) => item.label).join("|"), "Все провайдеры|owner-a|owner-b")
+  assert.equal(menu[0].checked, true, "no provider is picked by default")
+  menu[2].action()
+  assert.match(nodes["skills-source-filter"].dataset.tip, /owner-b/, "the button says which provider is on")
+  // The next page holds the rest; the filter narrows the whole list, not one page.
+  vm.runInContext('skillsBrowse.page = 1; skillsBrowse.source = ""; browse()', sandbox)
+  assert.match(nodes["skills-search-results"].innerHTML, /skill-11/)
+  assert.doesNotMatch(nodes["skills-search-results"].innerHTML, /skill-1<|skill-2<|skill-3</)
+  vm.runInContext('skillsBrowse.page = 0; skillsBrowse.source = "owner-b"; browse()', sandbox)
+  assert.equal(nodes["skills-pager"].hidden, true, "one owner fits a page")
+  assert.match(nodes["skills-search-results"].innerHTML, /skill-12/)
+  assert.doesNotMatch(nodes["skills-search-results"].innerHTML, /skill-1</)
+
+  // A search replaces the popular list and keeps the same card markup.
+  vm.runInContext(`setSearch([
     { name: "webapp-testing", source: "anthropics/skills", installs: 216090, url: "https://skills.sh/x" },
     { name: "claude-api", source: "anthropics/skills", installs: null, url: "https://github.com/x" },
-  ], ""); search()`, sandbox)
+  ]); browse()`, sandbox)
   const results = nodes["skills-search-results"].innerHTML
   assert.match(results, /webapp-testing/, "a search hit is listed")
   assert.match(results, /216090 установок/, "the install count is shown when known")
-  assert.match(results, /href="https:\/\/skills\.sh\/x"/, "each hit links to its catalog page")
-  vm.runInContext("setResults([], 'каталоги сейчас недоступны'); search()", sandbox)
+  assert.match(results, /href="https:\/\/skills\.sh\/x"/)
+  vm.runInContext("setSearch([], 'каталоги сейчас недоступны'); browse()", sandbox)
   assert.match(nodes["skills-search-results"].innerHTML, /каталоги сейчас недоступны/)
 
   // An empty or unreadable folder is a message, not a blank panel.
   vm.runInContext("set([]); render()", sandbox)
-  assert.match(panels.installed.innerHTML, /ничего нет/)
+  assert.match(nodes["skills-installed-list"].innerHTML, /ничего нет/)
   vm.runInContext("skillsError = 'нет доступа'; render()", sandbox)
-  assert.match(panels.installed.innerHTML, /нет доступа/)
+  assert.match(nodes["skills-installed-list"].innerHTML, /нет доступа/)
 })
 
 test("the provider dialog reveals the key and aligns the file row", () => {

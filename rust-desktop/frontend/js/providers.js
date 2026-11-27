@@ -808,46 +808,155 @@ const dlgImageSettings = $("dlg-image-settings")
 const dlgSkills = $("dlg-integrations-advanced")
 const dlgSkillContent = $("dlg-skill-content")
 const dlgIntegrationAgents = $("dlg-integration-agents")
-const agentSettingIds = {
-  "agent-compaction": "compaction",
-  "agent-explore": "explore",
-  "agent-title": "title",
-  "agent-summary": "summary",
+const dlgAgentModel = $("dlg-agent-model")
+/// The four helper agents share one model, so the GUI keeps a single value.
+/// OpenCode's own config still gets a per-agent entry: `sync_agent_models`
+/// writes exactly these four names, and one name cannot cover them.
+const AGENT_NAMES = ["compaction", "explore", "title", "summary"]
+const AGENT_TAG_PAGE_SIZE = 8
+let agentTagPage = 0
+let agentTagQuery = ""
+
+function agentSelection() {
+  const settings = cfg.opencodeAgentModels ?? {}
+  for (const name of AGENT_NAMES) if (settings[name]) return settings[name]
+  return "default"
 }
 
-function agentModelOptions(selected) {
-  const groups = [["Режим", [["default", "По умолчанию OpenCode"]]]]
-  const models = []
+/// Old configs could give each of the four a different model; the card shows
+/// that instead of silently presenting one of them as the shared value.
+function agentSelectionSplit() {
+  const settings = cfg.opencodeAgentModels ?? {}
+  return new Set(AGENT_NAMES.map((name) => settings[name]).filter(Boolean)).size > 1
+}
+
+function setAgentSelection(value) {
+  cfg.opencodeAgentModels ??= {}
+  for (const name of AGENT_NAMES) {
+    if (value === "default") delete cfg.opencodeAgentModels[name]
+    else cfg.opencodeAgentModels[name] = value
+  }
+  if (!Object.keys(cfg.opencodeAgentModels).length) delete cfg.opencodeAgentModels
+  save()
+}
+
+function agentSelectionLabel(value) {
+  if (!value || value === "default") return "По умолчанию OpenCode"
+  const [kind, ...rest] = String(value).split(":")
+  const id = rest.join(":")
+  const label = kind === "chain" ? "Цепочка" : kind === "model" ? "Модель" : kind === "tag" ? "Тег" : ""
+  if (!label) return `Недоступно · ${value}`
+  return agentSelectionOptions().some(([candidate]) => candidate === value)
+    ? `${label} · ${id}`
+    : `Недоступно · ${value}`
+}
+
+/// Every selectable value, as `[value, label]`. Chains and direct models follow
+/// the same visibility rules as the OpenCode map: a disabled one is not offered.
+function agentSelectionOptions() {
+  const options = []
   for (const [name, def] of Object.entries(cfg.models ?? {})) {
-    if (def?.enabled !== false && (def?.upstreams ?? []).length) models.push([`chain:${name}`, `Цепочка · ${name}`])
+    if (def?.enabled !== false && (def?.upstreams ?? []).length) options.push([`chain:${name}`, `Цепочка · ${name}`])
   }
   for (const [provider, def] of Object.entries(cfg.opencodeModels ?? {})) {
     if (def?.enabled === false) continue
-    for (const id of directModelIds(provider, def)) models.push([`model:${provider}/${id}`, `Модель · ${provider}/${id}`])
+    for (const id of directModelIds(provider, def)) options.push([`model:${provider}/${id}`, `Модель · ${provider}/${id}`])
   }
-  models.sort((a, b) => a[1].localeCompare(b[1], "ru"))
-  if (models.length) groups.push(["Модель или цепочка", models])
-  const tags = tagRegistryNames().map((tag) => [`tag:${tag}`, `Тег · ${tag}`])
-  if (tags.length) groups.push(["Цепочка из всех моделей с тегом", tags])
-  // Keep removed selections visible so the config can be reset instead of
-  // silently appearing to switch to OpenCode's default.
-  const known = groups.some(([, entries]) => entries.some(([value]) => value === selected))
-  const missing = known ? "" : `<option value="${esc(selected)}" selected>Недоступно · ${esc(selected)}</option>`
-  return missing + groups.map(([label, entries]) =>
-    `<optgroup label="${esc(label)}">${entries.map(([value, text]) => `<option value="${esc(value)}"${value === selected ? " selected" : ""}>${esc(text)}</option>`).join("")}</optgroup>`
-  ).join("")
+  for (const tag of tagRegistryNames()) options.push([`tag:${tag}`, `Тег · ${tag}`])
+  return options
 }
 
 function renderAgentSettings() {
-  const agentConfig = cfg.opencodeAgentModels ?? {}
-  for (const [id, key] of Object.entries(agentSettingIds)) {
-    const value = agentConfig[key] ?? "default"
-    $(id).innerHTML = agentModelOptions(value)
-    $(id).value = value
+  if (agentSelectionSplit()) {
+    // Per-agent values written by an older version or by hand: name the state
+    // and let the picker or the reset replace all four at once.
+    $("agent-system-value").textContent = "у агентов разные модели"
+    $("agent-system-reset").hidden = false
+    return
   }
-  $("agent-settings-status").textContent = tagRegistryNames().length
-    ? "Тег собирает цепочку из всех включённых моделей и цепочек с выбранным тегом."
-    : "Добавь теги цепочкам или прямым моделям, чтобы настроить цепочку по тегу."
+  const value = agentSelection()
+  $("agent-system-value").textContent = agentSelectionLabel(value)
+  $("agent-system-reset").hidden = value === "default"
+}
+
+/// A card is a button here: the picker replaces one value, so there is nothing
+/// to tick and nothing to collect for a later save. One card per row: model ids
+/// and chain names are long, and a grid of columns clipped their context badge.
+function agentPickCard(value, title, badge = "") {
+  const selected = agentSelection() === value
+  return `<button type="button" class="agent-pick${selected ? " is-selected" : ""}" data-agent-pick="${esc(value)}">
+    <span class="agent-pick-name">${esc(title)}</span>
+    <span class="agent-pick-meta">${badge}</span>
+  </button>`
+}
+
+function renderAgentModelPanel() {
+  const query = $("agent-model-search").value.trim().toLowerCase()
+  const groups = []
+  for (const [provider, def] of Object.entries(cfg.opencodeModels ?? {})) {
+    if (def?.enabled === false) continue
+    const ids = directModelIds(provider, def).filter((id) => !query || `${provider}/${id}`.toLowerCase().includes(query))
+    if (!ids.length) continue
+    groups.push(`<div class="agent-pick-group"><h4>${esc(provider)}</h4>${ids
+      .map((id) => agentPickCard(`model:${provider}/${id}`, id, `${availabilityBadge(provider, id)}${isImageModel(provider, id) ? imageIcon() : ""}${contextBadge(provider, id)}`))
+      .join("")}</div>`)
+  }
+  const box = $("agent-model-list")
+  box.innerHTML = groups.length ? groups.join("") : emptyInlineHtml(query ? "ничего не найдено" : "нет прямых моделей — добавь их на вкладке «Подключения»")
+}
+
+function renderAgentChainPanel() {
+  const query = $("agent-chain-search").value.trim().toLowerCase()
+  const entries = Object.entries(cfg.models ?? {}).filter(([name, def]) => def?.enabled !== false && (def?.upstreams ?? []).length && (!query || name.toLowerCase().includes(query)))
+  const box = $("agent-chain-list")
+  box.innerHTML = entries.length
+    ? entries.map(([name, def]) => {
+        const selected = agentSelection() === `chain:${name}`
+        const steps = def.upstreams.map((u, i) => `<span class="agent-chain-step"><span class="n">${i + 1}.</span><code>${esc(u.provider ?? "")}/${esc(u.model ?? "")}</code></span>`).join("")
+        return `<button type="button" class="agent-chain${selected ? " is-selected" : ""}" data-agent-pick="chain:${esc(name)}">
+          <span class="agent-chain-head"><b>${esc(name)}</b>${tagChipsHtml(def.tags)}</span>
+          <span class="agent-chain-steps">${steps}</span>
+        </button>`
+      }).join("")
+    : emptyInlineHtml(query ? "ничего не найдено" : "цепочек пока нет")
+}
+
+function renderAgentTagPanel() {
+  const query = agentTagQuery.trim().toLowerCase()
+  const tags = tagRegistryNames().filter((tag) => !query || tag.toLowerCase().includes(query))
+  const pages = Math.max(1, Math.ceil(tags.length / AGENT_TAG_PAGE_SIZE))
+  if (agentTagPage > pages - 1) agentTagPage = pages - 1
+  const shown = tags.slice(agentTagPage * AGENT_TAG_PAGE_SIZE, (agentTagPage + 1) * AGENT_TAG_PAGE_SIZE)
+  $("agent-tag-list").innerHTML = shown.length
+    ? shown.map((tag) => {
+        const selected = agentSelection() === `tag:${tag}`
+        return `<button type="button" class="agent-tag-row${selected ? " is-selected" : ""}" data-agent-pick="tag:${esc(tag)}"><span class="tag-chip" style="--tag-color:${tagColor(tag)}">${esc(tag)}</span></button>`
+      }).join("")
+    : emptyInlineHtml(query ? "ничего не найдено" : "тегов пока нет")
+  const pager = $("agent-tag-pager")
+  pager.hidden = pages <= 1
+  pager.innerHTML = `<button type="button" data-agent-tag-page="-1" aria-label="Предыдущая страница" ${agentTagPage === 0 ? "disabled" : ""}>‹</button><span class="muted">${agentTagPage + 1} / ${pages}</span><button type="button" data-agent-tag-page="1" aria-label="Следующая страница" ${agentTagPage >= pages - 1 ? "disabled" : ""}>›</button>`
+  pager.querySelectorAll("[data-agent-tag-page]").forEach((button) => (button.onclick = () => {
+    agentTagPage += Number(button.dataset.agentTagPage)
+    renderAgentTagPanel()
+  }))
+}
+
+function renderAgentPicker() {
+  renderAgentModelPanel()
+  renderAgentChainPanel()
+  renderAgentTagPanel()
+  // One handler per list: the cards are rebuilt on every keystroke and every
+  // pick, so the listener sits on the container.
+  for (const box of [$("agent-model-list"), $("agent-chain-list"), $("agent-tag-list")]) {
+    box.onclick = (event) => {
+      const card = event.target instanceof Element ? event.target.closest("[data-agent-pick]") : null
+      if (!card) return
+      setAgentSelection(card.dataset.agentPick)
+      renderAgentSettings()
+      dlgAgentModel.close()
+    }
+  }
 }
 
 $("integrations-agents").onclick = () => {
@@ -855,16 +964,37 @@ $("integrations-agents").onclick = () => {
   dlgIntegrationAgents.showModal()
 }
 $("integration-agents-cancel").onclick = () => dlgIntegrationAgents.close()
-for (const [id, key] of Object.entries(agentSettingIds)) {
-  $(id).onchange = (event) => {
-    const value = event.target.value
-    cfg.opencodeAgentModels ??= {}
-    if (value === "default") delete cfg.opencodeAgentModels[key]
-    else cfg.opencodeAgentModels[key] = value
-    if (!Object.keys(cfg.opencodeAgentModels).length) delete cfg.opencodeAgentModels
-    save()
+$("agent-system-pick").onclick = () => {
+  agentTagPage = 0
+  agentTagQuery = ""
+  for (const id of ["agent-model-search", "agent-chain-search", "agent-tag-search"]) $(id).value = ""
+  renderAgentPicker()
+  dlgAgentModel.showModal()
+}
+$("agent-system-reset").onclick = () => {
+  setAgentSelection("default")
+  renderAgentSettings()
+}
+for (const button of document.querySelectorAll("[data-agent-tab]")) {
+  button.onclick = () => {
+    for (const other of document.querySelectorAll("[data-agent-tab]")) {
+      const active = other === button
+      other.classList.toggle("active", active)
+      other.setAttribute("aria-selected", String(active))
+    }
+    for (const panel of dlgAgentModel.querySelectorAll("[data-agent-panel]")) {
+      panel.hidden = panel.dataset.agentPanel !== button.dataset.agentTab
+    }
   }
 }
+$("agent-model-search").oninput = renderAgentModelPanel
+$("agent-chain-search").oninput = renderAgentChainPanel
+$("agent-tag-search").oninput = (event) => {
+  agentTagQuery = event.target.value
+  agentTagPage = 0
+  renderAgentTagPanel()
+}
+
 // The skill has two homes: the Opencode card is the primary one, the "Управление скиллами"
 // dialog only lists what is installed. Both read the same state, so every node
 // carrying the shared class is updated in one place.
@@ -876,6 +1006,8 @@ let imageSkillState = {}
 $("integrations-advanced").onclick = () => {
   dlgSkills.showModal()
   skillsList = null
+  skillsInstalledQuery = ""
+  $("skills-installed-search").value = ""
   renderSkillsDialog()
   loadImageSkillStatus()
   loadSkillsList()
@@ -889,6 +1021,12 @@ for (const button of document.querySelectorAll("[data-skills-tab]")) {
     }
     for (const panel of dlgSkills.querySelectorAll("[data-skills-panel]")) {
       panel.hidden = panel.dataset.skillsPanel !== button.dataset.skillsTab
+    }
+    // The catalog is fetched the first time the tab is actually opened; a
+    // query typed earlier still wins over the default list.
+    if (button.dataset.skillsTab === "browse") {
+      if ($("skills-search").value.trim().length >= 2) runSkillsSearch()
+      else ensurePopularSkills()
     }
   }
 }
@@ -912,26 +1050,32 @@ async function loadSkillsList() {
 }
 
 function renderSkillsDialog() {
-  const box = dlgSkills.querySelector('[data-skills-panel="installed"]')
+  const box = $("skills-installed-list")
   if (!skillsList) {
     box.innerHTML = `<div class="empty-inline">проверяю…</div>`
-  } else if (!skillsList.length) {
-    box.innerHTML = emptyInlineHtml(skillsError || "в папке skills ничего нет")
-  } else {
-    box.innerHTML = skillsList
-      .map((skill) => {
-        // The card clamps the description to two lines; a long one stays
-        // readable through the shared hint on hover.
-        const description = skill.description ?? ""
-        const tip = description.length > 140 ? ` data-tip="${esc(description)}"` : ""
-        return `<button type="button" class="skill-card" data-skill-folder="${esc(skill.folder ?? "")}"><span class="skill-card-head"><span><h4>${esc(skill.name)}</h4>${description ? `<p${tip}>${esc(description)}</p>` : ""}</span><span class="skill-open">Читать</span></span><span class="skill-path">${esc(skill.path)}</span></button>`
-      })
-      .join("")
-    for (const card of box.querySelectorAll("[data-skill-folder]")) {
-      card.onclick = () => {
-        const skill = skillsList.find((item) => item.folder === card.dataset.skillFolder)
-        if (skill) openSkillContent(skill)
-      }
+    return
+  }
+  const query = skillsInstalledQuery.toLowerCase()
+  const shown = query
+    ? skillsList.filter((skill) => `${skill.name ?? ""} ${skill.folder ?? ""} ${skill.description ?? ""}`.toLowerCase().includes(query))
+    : skillsList
+  if (!shown.length) {
+    box.innerHTML = emptyInlineHtml(query ? "ничего не найдено" : skillsError || "в папке skills ничего нет")
+    return
+  }
+  box.innerHTML = shown
+    .map((skill) => {
+      // The card clamps the description to two lines; a long one stays
+      // readable through the shared hint on hover.
+      const description = skill.description ?? ""
+      const tip = description.length > 140 ? ` data-tip="${esc(description)}"` : ""
+      return `<button type="button" class="skill-card" data-skill-folder="${esc(skill.folder ?? "")}"><span class="skill-card-head"><span><h4>${esc(skill.name)}</h4>${description ? `<p${tip}>${esc(description)}</p>` : ""}</span></span><span class="skill-path">${esc(skill.path)}</span></button>`
+    })
+    .join("")
+  for (const card of box.querySelectorAll("[data-skill-folder]")) {
+    card.onclick = () => {
+      const skill = skillsList.find((item) => item.folder === card.dataset.skillFolder)
+      if (skill) openSkillContent(skill)
     }
   }
 }
@@ -945,54 +1089,153 @@ function openSkillContent(skill) {
   dlgSkillContent.showModal()
 }
 
+const SKILLS_PAGE_SIZE = 10
+/// The default view: the registry's all-time ranking, fetched once per session
+/// and paged from memory. `null` means it has not been loaded yet.
+let skillsPopular = null
+let skillsBrowse = { mode: "popular", page: 0, source: "", search: null, error: "" }
+let skillsBrowseSeq = 0
 let skillsSearchQuery = ""
-let skillsSearchResults = null
-let skillsSearchError = ""
-let skillsSearchSeq = 0
+/// Installed list search: a local filter over the folders already read.
+let skillsInstalledQuery = ""
+
+/// skills.sh labels a skill by its repo, `owner/repo`; the filter uses the
+/// owner, which is what a "провайдер" means here.
+function skillSourceName(item) {
+  return String(item?.source ?? "").split("/")[0]
+}
+
+async function ensurePopularSkills() {
+  if (skillsPopular) return
+  const seq = ++skillsBrowseSeq
+  skillsBrowse.mode = "popular"
+  skillsBrowse.search = null
+  skillsBrowse.error = ""
+  renderSkillsSearch()
+  try {
+    const response = await api("/api/skills/popular")
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(apiErrorMessage(payload, `HTTP ${response.status}`))
+    if (seq !== skillsBrowseSeq) return
+    skillsPopular = payload.results ?? []
+  } catch (error) {
+    if (seq !== skillsBrowseSeq) return
+    skillsPopular = []
+    skillsBrowse.error = imageSkillErrorMessage(error.message)
+  }
+  renderSkillsSearch()
+}
 
 async function runSkillsSearch() {
   const query = $("skills-search").value.trim()
-  const box = $("skills-search-results")
   if (query.length < 2) {
-    skillsSearchResults = null
-    box.innerHTML = emptyInlineHtml("введи хотя бы два символа")
-    return
+    skillsBrowse.mode = "popular"
+    skillsBrowse.search = null
+    skillsBrowse.page = 0
+    skillsBrowse.error = ""
+    if (!skillsPopular) return ensurePopularSkills()
+    return renderSkillsSearch()
   }
-  const seq = ++skillsSearchSeq
-  box.innerHTML = `<div class="empty-inline">ищу…</div>`
+  const seq = ++skillsBrowseSeq
+  skillsBrowse.mode = "search"
+  skillsBrowse.page = 0
+  // The owners of the old list need not be in the new one, and a stale filter
+  // would hide every hit.
+  skillsBrowse.source = ""
+  skillsBrowse.search = null
+  skillsBrowse.error = ""
+  renderSkillsSearch()
   try {
     const response = await api(`/api/skills/search?q=${encodeURIComponent(query)}`)
     const payload = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(apiErrorMessage(payload, `HTTP ${response.status}`))
     // A slow answer for an older query must not overwrite a newer one.
-    if (seq !== skillsSearchSeq) return
-    skillsSearchResults = payload.results ?? []
-    skillsSearchError = ""
+    if (seq !== skillsBrowseSeq) return
+    skillsBrowse.search = payload.results ?? []
   } catch (error) {
-    if (seq !== skillsSearchSeq) return
-    skillsSearchResults = []
-    skillsSearchError = imageSkillErrorMessage(error.message)
+    if (seq !== skillsBrowseSeq) return
+    skillsBrowse.search = []
+    skillsBrowse.error = imageSkillErrorMessage(error.message)
   }
   renderSkillsSearch()
 }
 
+/// The provider filter is a menu on the search field, like everywhere else. It
+/// offers the owners present in the loaded list; a pick narrows the whole list,
+/// not only the visible page.
+function openSkillsSourceFilter() {
+  const all = skillsBrowse.mode === "popular" ? (skillsPopular ?? []) : (skillsBrowse.search ?? [])
+  const sources = [...new Set(all.map(skillSourceName).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"))
+  const pick = (source) => () => {
+    skillsBrowse.source = source
+    skillsBrowse.page = 0
+    renderSkillsSearch()
+  }
+  openSearchMenu($("skills-source-filter"), [
+    { label: "Все провайдеры", checked: !skillsBrowse.source, action: pick("") },
+    ...sources.map((name) => ({ label: name, checked: skillsBrowse.source === name, action: pick(name) })),
+  ])
+}
+
+/// The button says which provider is picked, so the list does not need a
+/// separate line above it for the same fact.
+function syncSkillsSourceFilter() {
+  const filter = $("skills-source-filter")
+  const source = skillsBrowse.source
+  filter.classList.toggle("is-active", Boolean(source))
+  filter.dataset.tip = source ? `Провайдер: ${source}` : "Фильтр по провайдеру"
+}
+
 function renderSkillsSearch() {
   const box = $("skills-search-results")
-  if (!skillsSearchResults) {
-    box.innerHTML = emptyInlineHtml("поиск по skills.sh и anthropics/skills")
-  } else if (!skillsSearchResults.length) {
-    box.innerHTML = emptyInlineHtml(skillsSearchError || "ничего не найдено")
-  } else {
-    box.innerHTML = skillsSearchResults
-      .map((item) => `<div class="skill-card"><div class="skill-card-head"><div><h4>${esc(item.name)}</h4><p>${esc(item.source)}${item.installs ? ` · ${item.installs} установок` : ""}</p></div><a href="${esc(item.url)}" target="_blank" rel="noreferrer" class="skill-open">Открыть</a></div></div>`)
-      .join("")
+  const pager = $("skills-pager")
+  syncSkillsSourceFilter()
+  const all = skillsBrowse.mode === "popular" ? skillsPopular : skillsBrowse.search
+  if (!all) {
+    box.innerHTML = `<div class="empty-inline">${skillsBrowse.mode === "search" ? "ищу…" : "загружаю популярные…"}</div>`
+    pager.hidden = true
+    return
   }
+  const shown = skillsBrowse.source ? all.filter((item) => skillSourceName(item) === skillsBrowse.source) : all
+  const pages = Math.max(1, Math.ceil(shown.length / SKILLS_PAGE_SIZE))
+  if (skillsBrowse.page > pages - 1) skillsBrowse.page = pages - 1
+  const start = skillsBrowse.page * SKILLS_PAGE_SIZE
+  const pageItems = shown.slice(start, start + SKILLS_PAGE_SIZE)
+  box.innerHTML = pageItems.length
+    ? pageItems
+        .map((item) => `<div class="skill-card"><div class="skill-card-head"><div><h4>${esc(item.name)}</h4><p>${esc(item.source)}${item.installs ? ` · ${item.installs} установок` : ""}</p></div><a href="${esc(item.url)}" target="_blank" rel="noreferrer" class="skill-open">Открыть</a></div></div>`)
+        .join("")
+    : emptyInlineHtml(skillsBrowse.error || (skillsBrowse.mode === "search" ? "ничего не найдено" : "каталог пуст"))
+  pager.hidden = pages <= 1
+  pager.innerHTML = `<button type="button" data-skills-page="-1" aria-label="Предыдущая страница" ${skillsBrowse.page === 0 ? "disabled" : ""}>‹</button><span class="muted">${skillsBrowse.page + 1} / ${pages}</span><button type="button" data-skills-page="1" aria-label="Следующая страница" ${skillsBrowse.page >= pages - 1 ? "disabled" : ""}>›</button>`
+  pager.querySelectorAll("[data-skills-page]").forEach((button) => (button.onclick = () => {
+    skillsBrowse.page += Number(button.dataset.skillsPage)
+    renderSkillsSearch()
+  }))
 }
 
 $("skills-search").oninput = () => {
   clearTimeout(skillsSearchQuery)
   // One request per pause, not per keystroke: the registry has a rate limit.
   skillsSearchQuery = setTimeout(runSkillsSearch, 350)
+}
+$("skills-source-filter").onclick = openSkillsSourceFilter
+$("skills-search-clear").onclick = () => {
+  $("skills-search").value = ""
+  skillsBrowse.mode = "popular"
+  skillsBrowse.search = null
+  skillsBrowse.page = 0
+  if (!skillsPopular) ensurePopularSkills()
+  else renderSkillsSearch()
+}
+$("skills-installed-search").oninput = () => {
+  skillsInstalledQuery = $("skills-installed-search").value.trim()
+  renderSkillsDialog()
+}
+$("skills-installed-search-clear").onclick = () => {
+  $("skills-installed-search").value = ""
+  skillsInstalledQuery = ""
+  renderSkillsDialog()
 }
 $("image-settings-cancel").onclick = () => dlgImageSettings.close()
 

@@ -773,13 +773,23 @@
         <button type="button" data-skills-tab="installed" class="active" role="tab" aria-selected="true">Установленные</button>
         <button type="button" data-skills-tab="browse" role="tab" aria-selected="false">Браузер</button>
       </div>
-      <div class="skills-panel" data-skills-panel="installed"></div>
+      <div class="skills-panel" data-skills-panel="installed">
+        <label class="search-field">
+          <span class="sr-only">Поиск установленных скиллов</span>
+          <input id="skills-installed-search" type="search" placeholder="Поиск по установленным" autocomplete="off">
+          <button id="skills-installed-search-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
+        </label>
+        <div id="skills-installed-list" class="skills-list"></div>
+      </div>
       <div class="skills-panel" data-skills-panel="browse" hidden>
         <label class="search-field">
           <span class="sr-only">Поиск по каталогам скиллов</span>
-          <input id="skills-search" type="search" placeholder="Поиск в skills.sh и anthropics/skills" autocomplete="off">
+          <input id="skills-search" type="search" placeholder="Поиск в каталогах" autocomplete="off">
+          <button id="skills-source-filter" class="search-filter" type="button" aria-label="Фильтр по провайдеру" data-tip="Фильтр по провайдеру" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.5 8v5.5L10 21v-8Z"></path></svg></button>
+          <button id="skills-search-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
         </label>
         <div id="skills-search-results"></div>
+        <div class="tag-registry-pager" id="skills-pager" hidden></div>
       </div>
     </div>
     <div class="dialog-actions">
@@ -809,32 +819,57 @@
   <form method="dialog" class="dialog-form">
     <div class="dialog-header">
       <h3 id="integration-agents-title">Управление агентами</h3>
-      <p>Выбери модель для фоновых задач OpenCode. Основная модель сессии не меняется.</p>
+      <p>Одна модель для фоновых задач OpenCode: сжатие истории, поиск, заголовок и сводка сессии. Основная модель сессии не меняется.</p>
     </div>
-    <div class="dialog-body agent-settings-list">
-      <label class="agent-setting" for="agent-compaction">
-        <span><strong>Compaction</strong><small>Сжатие истории диалога</small></span>
-        <select id="agent-compaction"></select>
-      </label>
-      <label class="agent-setting" for="agent-explore">
-        <span><strong>Explore</strong><small>Поиск и исследование без правок</small></span>
-        <select id="agent-explore"></select>
-      </label>
-      <label class="agent-setting" for="agent-title">
-        <span><strong>Title</strong><small>Создание названия сессии</small></span>
-        <select id="agent-title"></select>
-      </label>
-      <label class="agent-setting" for="agent-summary">
-        <span><strong>Summary</strong><small>Краткая сводка сессии</small></span>
-        <select id="agent-summary"></select>
-      </label>
-      <p id="agent-settings-status" class="muted" role="status"></p>
+    <div class="dialog-body">
+      <div class="agent-card">
+        <div class="agent-card-text">
+          <strong>Системный агент</strong>
+          <small>Модель, на которую OpenCode переключает служебные агенты.</small>
+        </div>
+        <div class="agent-card-actions">
+          <span id="agent-system-value" class="agent-card-value">По умолчанию OpenCode</span>
+          <button type="button" id="agent-system-pick">Выбрать модель</button>
+          <button type="button" id="agent-system-reset" class="icon-action danger" aria-label="Сбросить к умолчанию OpenCode" data-tip="Сбросить" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6M14 11v6"></path></svg></button>
+        </div>
+      </div>
     </div>
     <div class="dialog-actions">
       <button type="button" id="integration-agents-cancel">Закрыть</button>
     </div>
   </form>
 </dialog>
+
+<!-- Диалог: выбор модели системного агента -->
+<dialog id="dlg-agent-model" aria-labelledby="agent-model-title">
+  <form method="dialog" class="dialog-form">
+    <div class="dialog-header"><h3 id="agent-model-title">Системный агент</h3></div>
+    <div class="dialog-body">
+      <div class="log-filter-tabs" role="tablist" aria-label="Как выбрать модель">
+        <button type="button" data-agent-tab="model" class="active" role="tab" aria-selected="true">Модель</button>
+        <button type="button" data-agent-tab="chain" role="tab" aria-selected="false">Цепочка</button>
+        <button type="button" data-agent-tab="tag" role="tab" aria-selected="false">По тегу</button>
+      </div>
+      <div class="agent-panel" data-agent-panel="model">
+        <label class="search-field"><span class="sr-only">Поиск модели</span><input id="agent-model-search" type="search" placeholder="Поиск модели" autocomplete="off"></label>
+        <div id="agent-model-list" class="agent-pick-list"></div>
+      </div>
+      <div class="agent-panel" data-agent-panel="chain" hidden>
+        <label class="search-field"><span class="sr-only">Поиск цепочки</span><input id="agent-chain-search" type="search" placeholder="Поиск цепочки" autocomplete="off"></label>
+        <div id="agent-chain-list" class="agent-pick-list"></div>
+      </div>
+      <div class="agent-panel" data-agent-panel="tag" hidden>
+        <label class="search-field"><span class="sr-only">Поиск тега</span><input id="agent-tag-search" type="search" placeholder="Поиск тега" autocomplete="off"></label>
+        <div id="agent-tag-list" class="agent-pick-list agent-tag-list"></div>
+        <div class="tag-registry-pager" id="agent-tag-pager" hidden></div>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button value="close">Закрыть</button>
+    </div>
+  </form>
+</dialog>
+
 
 <!-- Диалог: настройки генерации изображений -->
 <dialog id="dlg-image-settings" aria-labelledby="image-settings-title" aria-describedby="image-settings-help">
