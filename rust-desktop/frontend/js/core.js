@@ -481,11 +481,16 @@ const THEMES = [
   { id: "tokyo-night", label: "Tokyo Night" },
   { id: "gruvbox", label: "Gruvbox" },
   { id: "night-owl", label: "Night Owl" },
+  { id: "rose-pine", label: "Rosé Pine" },
+  { id: "rose-pine-dawn", label: "Rosé Pine Dawn" },
+  { id: "solarized", label: "Solarized" },
+  { id: "monokai", label: "Monokai Pro" },
+  { id: "github-dark", label: "GitHub" },
 ]
 const THEME_IDS = THEMES.map((theme) => theme.id)
 const themeLabel = (id) => THEMES.find((theme) => theme.id === id)?.label ?? "Тёмная"
 // Only the light palette needs color-scheme: light; system lets the OS decide.
-const LIGHT_THEMES = ["light"]
+const LIGHT_THEMES = ["light", "rose-pine-dawn"]
 function applyTheme(theme) {
   if (typeof document === "undefined") return
   const next = THEME_IDS.includes(theme) ? theme : "dark"

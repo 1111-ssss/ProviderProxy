@@ -283,6 +283,111 @@
     --tooltip-bg: #01111d;
     --chart-in: #82aaff; --chart-out: #c792ea; --chart-req: #22da6e;
   }
+  /* Rosé Pine (main). */
+  body[data-theme="rose-pine"],
+  [data-theme-preview="rose-pine"] {
+    color-scheme: dark;
+    --bg: #191724; --panel: #1f1d2e; --panel-raised: #26233a;
+    --surface: #26233a; --surface-hover: #2a273f;
+    --border: #403d52; --border-strong: #524f67;
+    --text: #e0def4; --muted: #908caa; --faint: #6e6a86;
+    --accent: #c4a7e7; --accent-strong: #ebbcba;
+    --success: #9ccfd8; --warning: #f6c177; --danger: #eb6f92;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .4);
+    --body-background: radial-gradient(circle at 50% -20%, #26233a 0, var(--bg) 52%);
+    --section-background: rgba(31, 29, 46, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #191724; --primary-hover: #ebbcba; --disabled-background: var(--surface);
+    --surface-inset: rgba(21, 19, 30, .5);
+    --surface-soft: rgba(38, 35, 58, .6);
+    --switch-track: #524f67; --switch-knob: #e0def4; --switch-on: #9ccfd8;
+    --tooltip-bg: #1f1d2e;
+    --chart-in: #c4a7e7; --chart-out: #ebbcba; --chart-req: #9ccfd8;
+  }
+  /* Solarized Dark (official palette). */
+  body[data-theme="solarized"],
+  [data-theme-preview="solarized"] {
+    color-scheme: dark;
+    --bg: #002b36; --panel: #00212b; --panel-raised: #073642;
+    --surface: #073642; --surface-hover: #0d4551;
+    --border: #0d4551; --border-strong: #586e75;
+    --text: #93a1a1; --muted: #839496; --faint: #586e75;
+    --accent: #268bd2; --accent-strong: #2aa198;
+    --success: #859900; --warning: #b58900; --danger: #dc322f;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .4);
+    --body-background: radial-gradient(circle at 50% -20%, #073642 0, var(--bg) 52%);
+    --section-background: rgba(0, 33, 43, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #002b36; --primary-hover: #2aa198; --disabled-background: var(--surface);
+    --surface-inset: rgba(0, 20, 26, .5);
+    --surface-soft: rgba(7, 54, 66, .6);
+    --switch-track: #586e75; --switch-knob: #eee8d5; --switch-on: #859900;
+    --tooltip-bg: #00212b;
+    --chart-in: #268bd2; --chart-out: #6c71c4; --chart-req: #859900;
+  }
+  /* Monokai Pro. */
+  body[data-theme="monokai"],
+  [data-theme-preview="monokai"] {
+    color-scheme: dark;
+    --bg: #2d2a2e; --panel: #221f22; --panel-raised: #363337;
+    --surface: #363337; --surface-hover: #403e41;
+    --border: #403e41; --border-strong: #5b595c;
+    --text: #fcfcfa; --muted: #c1c0c0; --faint: #939293;
+    --accent: #a9dc76; --accent-strong: #ffd866;
+    --success: #a9dc76; --warning: #ffd866; --danger: #ff6188;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .4);
+    --body-background: radial-gradient(circle at 50% -20%, #363337 0, var(--bg) 52%);
+    --section-background: rgba(34, 31, 34, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #2d2a2e; --primary-hover: #ffd866; --disabled-background: var(--surface);
+    --surface-inset: rgba(24, 22, 24, .5);
+    --surface-soft: rgba(54, 51, 55, .6);
+    --switch-track: #5b595c; --switch-knob: #fcfcfa; --switch-on: #a9dc76;
+    --tooltip-bg: #221f22;
+    --chart-in: #78dce8; --chart-out: #ab9df2; --chart-req: #a9dc76;
+  }
+  /* GitHub Dark (Primer). */
+  body[data-theme="github-dark"],
+  [data-theme-preview="github-dark"] {
+    color-scheme: dark;
+    --bg: #0d1117; --panel: #010409; --panel-raised: #161b22;
+    --surface: #161b22; --surface-hover: #21262d;
+    --border: #30363d; --border-strong: #484f58;
+    --text: #e6edf3; --muted: #8b949e; --faint: #6e7681;
+    --accent: #58a6ff; --accent-strong: #1f6feb;
+    --success: #3fb950; --warning: #d29922; --danger: #f85149;
+    --shadow: 0 20px 60px rgba(1, 4, 9, .5);
+    --body-background: radial-gradient(circle at 50% -20%, #161b22 0, var(--bg) 52%);
+    --section-background: rgba(1, 4, 9, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #ffffff; --primary-hover: #388bfd; --disabled-background: var(--surface);
+    --surface-inset: rgba(1, 4, 9, .5);
+    --surface-soft: rgba(22, 27, 34, .6);
+    --switch-track: #484f58; --switch-knob: #e6edf3; --switch-on: #3fb950;
+    --tooltip-bg: #010409;
+    --chart-in: #58a6ff; --chart-out: #bc8cff; --chart-req: #3fb950;
+  }
+  /* Rosé Pine Dawn, the light counterpart of the palette above. */
+  body[data-theme="rose-pine-dawn"],
+  [data-theme-preview="rose-pine-dawn"] {
+    color-scheme: light;
+    --bg: #faf4ed; --panel: #fffaf3; --panel-raised: #f2e9e1;
+    --surface: #f2e9e1; --surface-hover: #eaddd7;
+    --border: #dfdad9; --border-strong: #cecacd;
+    --text: #575279; --muted: #797593; --faint: #9893a5;
+    --accent: #907aa9; --accent-strong: #b4637a;
+    --success: #56949f; --warning: #ea9d34; --danger: #b4637a;
+    --shadow: 0 20px 60px rgba(87, 82, 121, .12);
+    --body-background: radial-gradient(circle at 50% -20%, #fffaf3 0, var(--bg) 58%);
+    --section-background: rgba(255, 250, 243, .9);
+    --control-background: #fffaf3; --control-hover: #f2e9e1;
+    --primary-text: #fffaf3; --primary-hover: #b4637a; --disabled-background: #f2e9e1;
+    --surface-inset: rgba(242, 233, 225, .7);
+    --surface-soft: rgba(242, 233, 225, .78);
+    --switch-track: #cecacd; --switch-knob: #fffaf3; --switch-on: #56949f;
+    --tooltip-bg: #fffaf3;
+    --chart-in: #907aa9; --chart-out: #d7827e; --chart-req: #56949f;
+  }
   /* "System" follows the OS. The dark values come from :root; the light media
      query below swaps in the light palette only when the desktop is light. */
   @media (prefers-color-scheme: light) {
