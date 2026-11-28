@@ -6,10 +6,7 @@ let logChatFilters = new Set()
 let logModelFilters = new Set()
 let logFacetDraft = null
 let logFacetDrag = null
-let logFacetView = "types"
-let logFacetSearchOpen = { chats: false, models: false }
-let logFacetSearch = { chats: "", models: "" }
-let logFacetPage = { chats: 0, models: 0 }
+// View/paging/search of the open flyout is owned by the shared component.
 // Recency ranks captured when the menu opens. Sorting once per opening keeps the
 // list from jumping under the pointer while a tab is switched or a query typed.
 let logFacetOrder = null
@@ -138,82 +135,65 @@ function logFacetEntries(group) {
   return facets.models.map((model) => ({ value: model, label: model, tip: model })).sort(byRecency)
 }
 
-function logFacetSelection(group) {
-  if (group === "types") return logFacetDraft?.types ?? logFilters
-  if (group === "chats") return logFacetDraft?.chats ?? logChatFilters
-  return logFacetDraft?.models ?? logModelFilters
+/// One group per tab. The type list has no pager and no search: four fixed
+/// values always fit.
+function logFacetGroup(key, label, selected, { paged = false, searchLabel = "" } = {}) {
+  return {
+    key,
+    label,
+    paged,
+    searchable: paged,
+    searchLabel,
+    empty: "значений пока нет",
+    entries: () => logFacetEntries(key),
+    selected,
+    // A drag pick is staged on pointerdown and applied on pointerup, so the
+    // click is cancelled outright; the keyboard is applied at once.
+    wire: (menu) => {
+      const view = key
+      menu.querySelectorAll(".log-facet-option").forEach((label2) => {
+        const checkbox = label2.querySelector("input")
+        const stage = (checked) => {
+          const set = logFacetDraft[view]
+          if (checked) set.add(checkbox.value)
+          else set.delete(checkbox.value)
+          checkbox.checked = checked
+        }
+        label2.onpointerdown = (event) => {
+          if (event.button !== 0) return
+          logFacetDrag = { view, checked: !logFacetDraft[view].has(checkbox.value) }
+          stage(logFacetDrag.checked)
+        }
+        label2.onpointerenter = () => { if (logFacetDrag?.view === view) stage(logFacetDrag.checked) }
+        // Clicking the label also forwards a click to this box, so a
+        // detail-based check would double-toggle it.
+        checkbox.onclick = (event) => event.preventDefault()
+        checkbox.onkeydown = (event) => {
+          if (event.key !== " " && event.key !== "Enter") return
+          event.preventDefault()
+          const set = logFacetDraft[view]
+          set.has(checkbox.value) ? set.delete(checkbox.value) : set.add(checkbox.value)
+          checkbox.checked = set.has(checkbox.value)
+          applyLogFacetDraft()
+        }
+      })
+    },
+  }
 }
 
-/// Re-render the open menu and re-place it: switching to the paged views adds
-/// a footer, so the height (and therefore the top) changes.
-function refreshLogMenu() {
-  renderLogFilterMenu(searchMenu)
-  if (searchMenuAnchor) positionSearchMenu(searchMenuAnchor)
-}
+/// The open menu, so a poll that drops a value can re-render it in place.
+let logFacetMenu = null
 
-function renderLogFilterMenu(menu) {
+function logFacetSpec() {
   if (!logFacetDraft) logFacetDraft = { types: new Set(logFilters), chats: new Set(logChatFilters), models: new Set(logModelFilters) }
-  const groups = [["types", "По типу"], ["chats", "По чатам"], ["models", "По моделям"]]
-  const view = logFacetView
-  const isPaged = view !== "types"
-  const query = isPaged ? logFacetSearch[view].trim().toLowerCase() : ""
-  const entries = logFacetEntries(view).filter((entry) => !query || `${entry.label} ${entry.tip}`.toLowerCase().includes(query))
-  const pages = Math.max(1, Math.ceil(entries.length / LOG_FACET_PAGE_SIZE))
-  logFacetPage[view] = Math.min(logFacetPage[view], pages - 1)
-  const pageEntries = isPaged ? logPageSlice(entries, logFacetPage[view], LOG_FACET_PAGE_SIZE) : entries
-  menu.className = "search-menu log-filter-menu"
-  menu.innerHTML = `<div class="log-filter-tabs">${groups.map(([key, label]) => `<button type="button" data-log-view="${key}" class="${view === key ? "active" : ""}" aria-pressed="${view === key}">${label}</button>`).join("")}</div>
-    <div class="log-facet-options" role="group" aria-label="${groups.find(([key]) => key === view)[1]}">${pageEntries.length ? pageEntries.map((entry) => `<label class="log-facet-option" data-log-value="${esc(entry.value)}" data-tip="${esc(entry.tip)}"><input type="checkbox" value="${esc(entry.value)}" ${logFacetSelection(view).has(entry.value) ? "checked" : ""}><span>${esc(entry.label)}</span></label>`).join("") : `<div class="empty-inline">${query ? "ничего не найдено" : "значений пока нет"}</div>`}</div>
-    ${isPaged ? `<div class="log-facet-footer"><button type="button" data-facet-page="-1" aria-label="Предыдущая страница" ${logFacetPage[view] === 0 ? "disabled" : ""}>‹</button><button type="button" data-facet-search aria-label="${logFacetSearchOpen[view] ? "Скрыть поиск" : "Показать поиск"}" data-tip="${logFacetSearchOpen[view] ? "Скрыть поиск" : "Поиск"}" aria-pressed="${logFacetSearchOpen[view]}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg></button><button type="button" data-facet-page="1" aria-label="Следующая страница" ${logFacetPage[view] >= pages - 1 ? "disabled" : ""}>›</button></div>` : ""}
-    ${isPaged && logFacetSearchOpen[view] ? `<input class="log-facet-search" type="search" aria-label="Поиск ${view === "chats" ? "чатов" : "моделей"}" placeholder="Поиск" value="${esc(logFacetSearch[view])}" autocomplete="off">` : ""}`
-  menu.querySelectorAll("[data-log-view]").forEach((button) => button.onclick = () => { logFacetView = button.dataset.logView; refreshLogMenu() })
-  menu.querySelectorAll(".log-facet-option").forEach((label) => {
-    const checkbox = label.querySelector("input")
-    const stage = (checked) => {
-      const set = logFacetDraft[view]
-      if (checked) set.add(checkbox.value)
-      else set.delete(checkbox.value)
-      checkbox.checked = checked
-    }
-    label.onpointerdown = (event) => {
-      if (event.button !== 0) return
-      logFacetDrag = { view, checked: !logFacetDraft[view].has(checkbox.value) }
-      stage(logFacetDrag.checked)
-    }
-    label.onpointerenter = () => { if (logFacetDrag?.view === view) stage(logFacetDrag.checked) }
-    // Every pointer pick is staged on pointerdown and applied on pointerup, so
-    // the click is cancelled outright; the keyboard is handled on keydown.
-    // (Clicking the label also forwards a click to this box, so a detail-based
-    // check would double-toggle it.)
-    checkbox.onclick = (event) => event.preventDefault()
-    checkbox.onkeydown = (event) => {
-      if (event.key !== " " && event.key !== "Enter") return
-      event.preventDefault()
-      const set = logFacetDraft[view]
-      set.has(checkbox.value) ? set.delete(checkbox.value) : set.add(checkbox.value)
-      checkbox.checked = set.has(checkbox.value)
-      applyLogFacetDraft()
-    }
-  })
-  menu.querySelectorAll("[data-facet-page]").forEach((button) => button.onclick = () => {
-    logFacetPage[view] += Number(button.dataset.facetPage)
-    refreshLogMenu()
-  })
-  menu.querySelector("[data-facet-search]")?.addEventListener("click", () => {
-    logFacetSearchOpen[view] = !logFacetSearchOpen[view]
-    if (!logFacetSearchOpen[view]) logFacetSearch[view] = ""
-    logFacetPage[view] = 0
-    refreshLogMenu()
-    if (logFacetSearchOpen[view]) menu.querySelector(".log-facet-search")?.focus()
-  })
-  menu.querySelector(".log-facet-search")?.addEventListener("input", (event) => {
-    logFacetSearch[view] = event.target.value
-    logFacetPage[view] = 0
-    refreshLogMenu()
-    const input = menu.querySelector(".log-facet-search")
-    input?.focus()
-    input?.setSelectionRange(input.value.length, input.value.length)
-  })
+  return {
+    pageSize: LOG_FACET_PAGE_SIZE,
+    groups: [
+      logFacetGroup("types", "По типу", () => logFacetDraft.types),
+      logFacetGroup("chats", "По чатам", () => logFacetDraft.chats, { paged: true, searchLabel: "Поиск чатов" }),
+      logFacetGroup("models", "По моделям", () => logFacetDraft.models, { paged: true, searchLabel: "Поиск моделей" }),
+    ],
+  }
 }
 
 /// Releasing the pointer, even outside the menu, is what applies a drag pick.
@@ -326,38 +306,41 @@ async function loadLogs() {
     renderLogs()
     // Keep the open facet list in step with new lines, but never under the
     // pointer mid-drag or while the mini search is being typed into.
-    if (!searchMenu.hidden && !logFacetDrag && logFacetView !== "types" && !logFacetSearchOpen[logFacetView]) refreshLogMenu()
+    if (!searchMenu.hidden && !logFacetDrag && logFacetMenu?.state.view !== "types" && !logFacetMenu.state.open[logFacetMenu.state.view]) logFacetMenu.refresh()
   } catch {
     /* прокси недоступен — следующий опрос повторит */
   }
 }
 
-$("log-search").oninput = (event) => {
-  logQuery = event.target.value.trim().toLowerCase()
-  logPage = 0
-  renderLogs()
-}
-$("log-search-clear").onclick = () => {
-  logQuery = ""
-  logFilters.clear()
-  logChatFilters.clear()
-  logModelFilters.clear()
-  syncLogFilterButton()
-  logPage = 0
-  $("log-search").value = ""
-  renderLogs()
-  $("log-search").focus()
-}
-$("log-filter-menu").onclick = () => {
-  // One ordering per opening: recency at the moment the menu was opened.
-  logFacetOrder = logFacetOrderSnapshot()
-  // Closing throws the draft away: reopening starts from the applied filters.
-  openSearchMenuContent($("log-filter-menu"), renderLogFilterMenu, () => {
-    logFacetDraft = null
-    logFacetDrag = null
-    logFacetOrder = null
-  })
-}
+bindSearchField({
+  input: "log-search",
+  clear: "log-search-clear",
+  filter: "log-filter-menu",
+  onInput: (value) => {
+    logQuery = value.trim().toLowerCase()
+    logPage = 0
+    renderLogs()
+  },
+  onReset: () => {
+    logFilters.clear()
+    logChatFilters.clear()
+    logModelFilters.clear()
+    syncLogFilterButton()
+    logPage = 0
+    renderLogs()
+  },
+  onFilter: () => {
+    // One ordering per opening: recency at the moment the menu was opened.
+    logFacetOrder = logFacetOrderSnapshot()
+    // Closing throws the draft away: reopening starts from the applied filters.
+    logFacetMenu = openFacetMenu($("log-filter-menu"), logFacetSpec(), () => {
+      logFacetDraft = null
+      logFacetDrag = null
+      logFacetOrder = null
+      logFacetMenu = null
+    })
+  },
+})
 
 
 // Chat cards show the requested chain/model on its own line and any outcome

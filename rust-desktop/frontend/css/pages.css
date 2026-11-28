@@ -73,14 +73,15 @@
      instead of growing it past the window. The pager is the panel's third row:
      it belongs to the browser list only, so the installed tab shows none. */
   .skills-panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; max-height: min(58vh, 440px); overflow: hidden; }
-  /* The field and the pager stay put; only the list scrolls. The gap is inside
-     the list, so the cards are separated whether it scrolls or not. */
-  #skills-installed-list, #skills-search-results { display: grid; gap: 8px; align-content: start; min-height: 0; overflow: auto; padding-right: 2px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
-  #dlg-integrations-advanced .skill-card { padding: 10px 12px; gap: 6px; text-align: left; }
+  /* The list scrolls by wheel/touch without a painted bar: eight cards fit,
+     and a visible gutter took width from the names. */
+  #skills-installed-list, #skills-search-results { display: grid; gap: 8px; align-content: start; min-height: 0; overflow: auto; scrollbar-width: none; }
+  #skills-installed-list::-webkit-scrollbar, #skills-search-results::-webkit-scrollbar { display: none; }
+  #dlg-integrations-advanced .skill-card { padding: 10px 12px; gap: 4px; text-align: left; }
   #dlg-integrations-advanced .skill-card-head { align-items: baseline; }
-  /* Two lines of the description as a preview: the reader dialog keeps the
-     whole text, the card only says what the skill is for. */
-  #dlg-integrations-advanced .skill-card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* One line of the description: the reader dialog keeps the whole text, the
+     card only says what the skill is for. */
+  #dlg-integrations-advanced .skill-card p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #dlg-integrations-advanced .skill-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; word-break: normal; }
   .skill-card { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 10px; background: var(--surface-soft); color: inherit; font: inherit; }
   .skill-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

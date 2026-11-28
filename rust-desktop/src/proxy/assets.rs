@@ -25,6 +25,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("/js/dialogs-chain.js", include_str!("../../frontend/js/dialogs-chain.js"), "text/javascript; charset=utf-8"),
     ("/js/models.js", include_str!("../../frontend/js/models.js"), "text/javascript; charset=utf-8"),
     ("/js/connections.js", include_str!("../../frontend/js/connections.js"), "text/javascript; charset=utf-8"),
+    ("/js/facets.js", include_str!("../../frontend/js/facets.js"), "text/javascript; charset=utf-8"),
     ("/js/shared.js", include_str!("../../frontend/js/shared.js"), "text/javascript; charset=utf-8"),
     ("/js/images.js", include_str!("../../frontend/js/images.js"), "text/javascript; charset=utf-8"),
     ("/js/tabs.js", include_str!("../../frontend/js/tabs.js"), "text/javascript; charset=utf-8"),

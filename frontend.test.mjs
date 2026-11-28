@@ -435,7 +435,9 @@ test("log pages keep newest records on page one and prepend fresh lines at top",
 
 test("clearing the log search resets the query, page and visible input", () => {
   const logs = readFileSync(new URL("js/logs.js", FRONTEND), "utf8")
-  const source = logs.slice(logs.indexOf('$("log-search-clear").onclick ='), logs.indexOf('$("log-filter-menu").onclick ='))
+  const facets = readFileSync(new URL("js/facets.js", FRONTEND), "utf8")
+  const start = logs.indexOf("bindSearchField({")
+  const block = logs.slice(start, logs.indexOf("\n})", start) + 3)
   const input = { value: "timeout", focus() { this.focused = true } }
   const button = { classList: { toggle() {} } }
   let renders = 0
@@ -446,20 +448,22 @@ test("clearing the log search resets the query, page and visible input", () => {
     logChatFilters: new Set(["ses_1"]),
     logModelFilters: new Set(["alpha"]),
     syncLogFilterButton: () => {},
+    closeSearchMenu() {},
     renderLogs() { renders++ },
     $: (id) => id === "log-search" ? input : button,
   }
   vm.createContext(sandbox)
-  vm.runInContext(source, sandbox)
+  vm.runInContext(facets.slice(facets.indexOf("function bindSearchField"), facets.indexOf("/// Mark a filter button")) + block, sandbox)
   button.onclick()
-  assert.equal(sandbox.logQuery, "")
+  // Reset runs the field's own handler: the query lives in the render closure.
+  assert.ok(renders >= 1, "the list is redrawn")
   assert.equal(sandbox.logFilters.size, 0, "the clear button drops the event filter too")
   assert.equal(sandbox.logChatFilters.size, 0, "chat filter is cleared as well")
   assert.equal(sandbox.logModelFilters.size, 0, "model filter is cleared as well")
   assert.equal(sandbox.logPage, 0)
   assert.equal(input.value, "")
   assert.equal(input.focused, true)
-  assert.equal(renders, 1)
+  assert.equal(renders, 1, "one redraw for the whole clear")
 })
 
 test("the all-days session search does not reuse the main session query", () => {
@@ -905,7 +909,7 @@ test("log facets collect chats and requested models from actual lines only", () 
 
 test("the log facet list is ordered by last activity once per opening", () => {
   const logs = readFileSync(new URL("js/logs.js", FRONTEND), "utf8")
-  const source = logs.slice(logs.indexOf("function logSessionId"), logs.indexOf("function logFacetSelection"))
+  const source = logs.slice(logs.indexOf("function logSessionId"), logs.indexOf("/// One group per tab."))
   const sandbox = {}
   vm.createContext(sandbox)
   vm.runInContext(source, sandbox)
@@ -1338,8 +1342,10 @@ test("the uptime tab sorts by uptime, folds providers and drops models without d
     innerHTML: "",
     hidden: false,
     textContent: "",
+    dataset: {},
     querySelectorAll: () => [],
     classList: { toggle() {} },
+    setAttribute() {},
     addEventListener() {},
   })
   const sandbox = {
@@ -1391,6 +1397,10 @@ test("the uptime tab sorts by uptime, folds providers and drops models without d
     fmtUptimeMs: (v) => `${v} мс`,
     $: node,
     dlgUptime: { addEventListener() {} },
+    bindSearchField() {},
+    syncFacetButton() {},
+    closeSearchMenu() {},
+    openFacetMenu() {},
     openSearchMenu() {},
     openSearchMenuContent() {},
     searchMenu: { innerHTML: "" },
@@ -1515,92 +1525,69 @@ test("the uptime tab sorts by uptime, folds providers and drops models without d
 
 test("the uptime filter menu pages providers and offers an uptime threshold", () => {
   const uptime = readFileSync(new URL("js/uptime.js", FRONTEND), "utf8")
-  const source = uptime.slice(
-    uptime.indexOf("const uptimeSharesBoth"),
-    uptime.indexOf("/// Called when the tab opens"),
-  )
-  const elements = {}
-  const node = (id) => (elements[id] ??= {
-    innerHTML: "",
-    hidden: false,
-    textContent: "",
-    querySelectorAll: () => [],
-    classList: { toggle() {} },
-    addEventListener() {},
-  })
+  const facets = readFileSync(new URL("js/facets.js", FRONTEND), "utf8")
+  // The tab's own filter spec, rendered by the shared flyout.
+  const source = uptime.slice(uptime.indexOf("function uptimeFilterEntries"), uptime.indexOf('bindSearchField({'))
   const names = Array.from({ length: 14 }, (_, i) => `p${String(i).padStart(2, "0")}`)
   const sandbox = {
-    cfg: { providers: Object.fromEntries(names.map((n) => [n, { uptimeScript: "x" }])), opencodeModels: {}, models: {} },
-    uptimeCache: new Map(),
-    uptimeQuery: "",
-    uptimeFilterProviders: new Set(),
-    uptimeTabWindow: "24h",
     esc: (s) => String(s ?? ""),
-    plural: (n, one, few, many) => `${n} ${many}`,
-    emptyStateHtml: (m) => `<div>${m}</div>`,
-    appSettings: () => ({ uptimeChainAverage: false }),
-    directModelIds: () => [],
-    isImageModel: () => false,
-    fmtUptimeMs: String,
-    $: node,
-    dlgUptime: { addEventListener() {} },
-    openSearchMenu() {},
-    openSearchMenuContent() {},
-    searchMenu: { innerHTML: "" },
-    searchMenuAnchor: null,
-    positionSearchMenu() {},
     uptimeProviders: () => names,
+    uptimeFilterProviders: new Set(),
+    uptimeFilterProviderDraft: new Set(),
+    uptimeFilterThreshold: null,
+    uptimeThresholdValue: 50,
+    uptimeFilterDirection: "below",
+    UPTIME_FILTER_PAGE_SIZE: 10,
+    renderUptimeTab() {},
+    $: () => ({ querySelectorAll: () => [] }),
   }
   vm.createContext(sandbox)
-  vm.runInContext(source, sandbox)
+  vm.runInContext(facets.slice(0, facets.indexOf("/// Mark a filter button")), sandbox)
+  vm.runInContext(facets.slice(facets.indexOf("function renderFacetMenu")), sandbox)
+  vm.runInContext(source + "\nthis.spec = uptimeFilterSpec", sandbox)
+  const state = { view: "providers", page: { providers: 0, threshold: 0 }, query: { providers: "", threshold: "" }, open: { providers: false, threshold: false } }
   const menu = { innerHTML: "", className: "", querySelectorAll: () => [], querySelector: () => null }
-  vm.runInContext("renderUptimeFilterMenu", sandbox)(menu)
-  assert.match(menu.innerHTML, /data-uptime-filter-view="providers"/)
-  assert.match(menu.innerHTML, /data-uptime-filter-view="threshold"/, "the threshold has its own tab")
+  const refresh = () => {}
+  const spec = sandbox.spec()
+  vm.runInContext("(menu, spec, state, refresh) => renderFacetMenu(menu, spec, state, refresh)", sandbox)(menu, spec, state, refresh)
+  assert.match(menu.innerHTML, /data-facet-view="providers"/)
+  assert.match(menu.innerHTML, /Порог аптайма/, "the threshold has its own tab")
   // Ten providers per page, so the pager is real with fourteen of them.
   assert.equal([...menu.innerHTML.matchAll(/data-tip="p\d\d"/g)].length, 10, "a page of ten providers")
-  assert.match(menu.innerHTML, /data-uptime-page="1"/)
-  assert.match(menu.innerHTML, /data-uptime-filter-search/, "the provider list can be searched")
+  assert.match(menu.innerHTML, /data-facet-page="1"/)
+  assert.match(menu.innerHTML, /data-facet-search/, "the provider list can be searched")
 
-  // The slider, direction choices, and explicit off switch replace the old
-  // five percentage buttons and explanatory footer.
-  vm.runInContext("uptimeFilterView = 'threshold'", sandbox)
-  vm.runInContext("renderUptimeFilterMenu", sandbox)(menu)
+  // The threshold tab is a custom panel: slider, direction choices, off switch.
+  state.view = "threshold"
+  vm.runInContext("(menu, spec, state, refresh) => renderFacetMenu(menu, spec, state, refresh)", sandbox)(menu, spec, state, refresh)
   assert.match(menu.innerHTML, /type="range" min="0" max="100" step="10"/)
   assert.match(menu.innerHTML, /data-uptime-direction="above"/)
   assert.match(menu.innerHTML, /data-uptime-direction="below"/)
   assert.match(menu.innerHTML, /data-uptime-threshold-off/)
-  assert.doesNotMatch(menu.innerHTML, /data-uptime-threshold="|порог выключен/)
 
   // Dragging the slider only moves its own label; the filter is applied when
   // the pointer is released, so the tab is not rebuilt on every pixel.
   let redraws = 0
-  const slider = {
-    value: "50",
-    listeners: {},
-    addEventListener(type, handler) { this.listeners[type] = handler },
-  }
+  let refreshes = 0
+  const slider = { value: "50", listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler } }
   const head = { textContent: "" }
   const direction = { dataset: { uptimeDirection: "below" }, classList: { toggle() {}, remove() {} }, setAttribute() {} }
   const off = { classList: { toggle() {}, remove() {}, add() {} }, setAttribute() {} }
-  menu.querySelector = (selector) => (selector === ".uptime-threshold-slider" ? slider : null)
-  menu.querySelectorAll = (selector) => (selector === "[data-uptime-direction]" ? [direction] : [])
+  menu.querySelector = (selector) => (selector === ".uptime-threshold-slider" ? slider : selector === ".uptime-threshold-head b" ? head : null)
+  menu.querySelectorAll = (selector) => (selector === "[data-uptime-direction]" ? [direction] : selector === "[data-uptime-threshold-off]" ? [off] : [])
   sandbox.renderUptimeTab = () => { redraws++ }
-  sandbox.document = { querySelectorAll: () => [] }
-  // The label node is looked up through the same menu stub.
-  const menuWithHead = {
-    ...menu,
-    querySelector: (selector) => (selector === ".uptime-threshold-slider" ? slider : selector === ".uptime-threshold-head b" ? head : null),
-  }
-  vm.runInContext("renderUptimeFilterMenu", sandbox)(menuWithHead)
+  spec.groups[1].wire(menu, () => { refreshes++ })
   slider.listeners.input({ target: { value: "80" } })
-  assert.equal(vm.runInContext("uptimeFilterThreshold", sandbox), null, "dragging does not apply the threshold")
-  assert.equal(vm.runInContext("uptimeThresholdValue", sandbox), 80, "the slider position is kept")
+  assert.equal(sandbox.uptimeFilterThreshold, null, "dragging does not apply the threshold")
+  assert.equal(sandbox.uptimeThresholdValue, 80, "the slider position is kept")
   assert.equal(redraws, 0, "no redraw while dragging")
   assert.equal(head.textContent, "80%", "the label follows the drag")
   slider.listeners.change({ target: { value: "80" } })
-  assert.equal(vm.runInContext("uptimeFilterThreshold", sandbox), 80, "releasing applies it")
+  assert.equal(sandbox.uptimeFilterThreshold, 80, "releasing applies it")
   assert.equal(redraws, 1, "one redraw per release")
+  off.onclick()
+  assert.equal(sandbox.uptimeFilterThreshold, null, "the off switch clears it")
+  assert.equal(refreshes, 1, "and the menu is redrawn")
 })
 
 test("changing the auth token saves under the old token, then switches", async () => {
@@ -1832,18 +1819,17 @@ test("the information group holds logs, statistics and uptime", () => {
   assert.match(uptime, /data-uptime-toggle/, "provider headers fold their model list")
   assert.match(uptime, /uptime-threshold-slider/, "the threshold is a slider, not a row of buttons")
   assert.doesNotMatch(uptime, /data-uptime-threshold="\$\{value\}"|UPTIME_THRESHOLDS/, "the five fixed steps are gone")
-  // Clearing the search also drops the provider filter and the threshold, and
-  // closes the filter menu: one button resets the whole filter bar.
-  const clearBlock = uptime.slice(uptime.indexOf('$("uptime-search-clear").onclick'), uptime.indexOf('$("uptime-search-filter").onclick'))
+  // Clearing the search also drops the provider filter and the threshold: one
+  // button resets the whole filter bar.
+  const clearBlock = uptime.slice(uptime.indexOf('input: "uptime-search"'), uptime.indexOf('onFilter: () =>'))
   assert.match(clearBlock, /uptimeFilterProviders\.clear\(\)/)
   assert.match(clearBlock, /uptimeFilterThreshold = null/)
-  assert.match(clearBlock, /closeSearchMenu\(\)/)
   assert.match(uptime, /UPTIME_FILTER_PAGE_SIZE = 10/, "provider filtering is paged")
   // Search and filters work in both views, and the window switch sits in the search row.
   for (const id of ["uptime-search", "uptime-search-filter", "uptime-search-clear", "uptime-tab-window"]) {
     assert.match(indexHtml, new RegExp(`id="${id}"`), `${id} must exist`)
-    assert.match(uptime, new RegExp(`\\$\\("${id}"\\)`), `${id} must be wired`)
   }
+  assert.match(uptime, /openFacetMenu\(\$\("uptime-search-filter"\)/, "the filter uses the shared flyout")
 })
 
 test("the provider dialog keeps a path to the uptime script so an edited file is re-read", () => {
@@ -1917,10 +1903,11 @@ test("the config preview shows two rows and hides the toggle when nothing else i
 
 test("the filter flyout ticks its own filters and the hint sits above the button", () => {
   // `checks` is an array; reading `checks.checked` threw the interface error on
-  // every filter open ("checks.checked is not a function").
+  // every filter open ("checks.checked is not a function"). The shared flyout
+  // asks each group for its selected set, so the tag menu only maps entries.
   const tags = readFileSync(new URL("js/tags.js", FRONTEND), "utf8")
   const flyout = tags.slice(tags.indexOf("function openTagFilterMenu"), tags.indexOf("// --- Tag registry dialog"))
-  assert.match(flyout, /\$\{checked\(value\) \? "checked" : ""\}/, "the checkbox state comes from the checked callback")
+  assert.match(flyout, /selected: \(\) => new Set\(checks/, "the ticked set comes from the checked callback")
   assert.doesNotMatch(flyout, /checks\.checked/)
 
   const core = readFileSync(new URL("js/core.js", FRONTEND), "utf8")
@@ -1965,51 +1952,66 @@ test("the tag row keeps one line and the search brings the hidden tags back", ()
 
 test("the tag flyout pages through the registry and offers the editor", () => {
   const tags = readFileSync(new URL("js/tags.js", FRONTEND), "utf8")
-  const source = tags.slice(tags.indexOf("const TAG_FACET_PAGE_SIZE"), tags.indexOf("// --- Tag registry dialog"))
+  const facets = readFileSync(new URL("js/facets.js", FRONTEND), "utf8")
+  const source = tags.slice(tags.indexOf("function openTagFilterMenu"), tags.indexOf("// --- Tag registry dialog"))
   const registry = ["a1", "b2", "c3", "d4", "e5", "f6", "g7", "h8"]
-  const makeMenu = () => ({
-    className: "",
-    _html: "",
-    _buttons: [],
-    get innerHTML() { return this._html },
-    set innerHTML(value) {
-      this._html = value
-      this._buttons = []
-      for (const m of value.matchAll(/data-view="([^"]+)"/g)) this._buttons.push({ selector: "[data-view]", dataset: { view: m[1] } })
-      for (const m of value.matchAll(/data-facet-page="(-?\d+)"/g)) this._buttons.push({ selector: "[data-facet-page]", dataset: { facetPage: m[1] } })
-      if (value.includes("data-tag-search-toggle")) this._buttons.push({ selector: "[data-tag-search-toggle]", dataset: {} })
-      if (value.includes("data-tag-manage")) this._buttons.push({ selector: "[data-tag-manage]", dataset: {} })
-      if (value.includes("log-facet-search")) this._buttons.push({ selector: ".log-facet-search", dataset: {}, focus() {}, addEventListener() {} })
-    },
-    querySelectorAll(selector) { return this._buttons.filter((button) => button.selector === selector) },
-    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null },
-  })
-  const menu = makeMenu()
   const sandbox = {
     tagRegistryNames: () => registry,
     tagColor: () => "#000",
     esc: (s) => String(s ?? ""),
-    TAG_SEARCH_ICON: "",
     TAG_EDIT_ICON: "",
-    searchMenu: menu,
-    openSearchMenuContent: (_anchor, render) => render(menu),
-    positionSearchMenu() {},
     openTagRegistry() {},
+    TAG_FACET_PAGE_SIZE: 6,
   }
   vm.createContext(sandbox)
-  vm.runInContext(source + "\nthis.open = openTagFilterMenu", sandbox)
-  vm.runInContext('open({}, { tagSet: new Set(["b2"]) })', sandbox)
-  const click = (selector, data) => menu.querySelectorAll(selector).find((button) => Object.entries(data).every(([key, value]) => button.dataset[key] === value)).onclick()
-  click("[data-view]", { view: "tags" })
+  vm.runInContext(facets.slice(0, facets.indexOf("/// Mark a filter button")), sandbox)
+  vm.runInContext(facets.slice(facets.indexOf("function renderFacetMenu")), sandbox)
+  vm.runInContext(source + "\nthis.open = openTagFilterMenu; this.spec = () => { let out = null; this.capture = (a, s) => { out = s }; return out }", sandbox)
+  // Capture the spec the tag menu hands to the shared flyout.
+  const spec = (() => {
+    let captured = null
+    sandbox.openFacetMenu = (_anchor, s) => { captured = s }
+    vm.runInContext('open({}, { checks: [{ value: "active", label: "Активные" }], checked: (v) => v === "active", tagSet: new Set(["b2"]), onChecksChange() {}, onTagsChange() {} })', sandbox)
+    return captured
+  })()
+  const state = { view: "tags", page: { filter: 0, tags: 0 }, query: { filter: "", tags: "" }, open: { filter: false, tags: false } }
+  // A menu whose lookups read the markup it was just given.
+  const makeMenu = () => ({
+    className: "",
+    _html: "",
+    get innerHTML() { return this._html },
+    set innerHTML(value) { this._html = value; this._nodes = [] },
+    _nodes: [],
+    _collect(selector, regex, build) {
+      if (this._nodes.length && this._html) return
+    },
+    querySelectorAll(selector) {
+      const attr = selector.startsWith("[data-") ? selector.slice(1, -1).split("=")[0] : null
+      if (!attr) return []
+      return [...this._html.matchAll(new RegExp(`${attr}="([^"]*)"`, "g"))].map((m) => {
+        const key = attr.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())
+        return { dataset: { [key]: m[1] }, onclick: null }
+      })
+    },
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null },
+  })
+  const menu = makeMenu()
+  const render = vm.runInContext("(menu, spec, state, refresh) => renderFacetMenu(menu, spec, state, refresh)", sandbox)
+  render(menu, spec, state, () => {})
   // Six per page: the seventh waits for the next page.
   assert.match(menu.innerHTML, /a1[\s\S]*f6/)
   assert.doesNotMatch(menu.innerHTML, /g7/)
-  assert.match(menu.innerHTML, /data-tag-manage/, "the editor sits next to the pager")
+  assert.match(menu.innerHTML, /data-facet-action="manage"/, "the editor sits next to the pager")
   assert.doesNotMatch(menu.innerHTML, /data-facet-page="1"[^>]*disabled/, "there is a second page to go to")
-  click("[data-facet-page]", { facetPage: "1" })
+  state.page.tags = 1
+  render(menu, spec, state, () => {})
   assert.match(menu.innerHTML, /g7[\s\S]*h8/)
   assert.doesNotMatch(menu.innerHTML, /a1/)
   assert.match(menu.innerHTML, /data-facet-page="1"[^>]*disabled/, "the last page stops the pager")
+  // The first tab lists the plain checks with their tick state.
+  state.view = "filter"
+  render(menu, spec, state, () => {})
+  assert.match(menu.innerHTML, /<input type="checkbox" value="active" checked>/, "a picked check is ticked")
 })
 
 test("the all-sessions pager shares the action row and the tables no longer scroll sideways", () => {
@@ -2225,21 +2227,28 @@ test("the skills dialog lists every skill folder and reads one in a dialog", () 
     imageSkillErrorMessage: (message) => message,
     imageSkillState: {},
     emptyInlineHtml: (message) => `<div class="empty-inline">${message}</div>`,
-    // The filter is rendered into the shared menu; the fake keeps its markup.
-    openSearchMenuContent: (anchor, render) => {
-      const stub = { onclick: null, addEventListener() {}, value: "", focus() {}, setSelectionRange() {} }
-      const menu = { className: "", innerHTML: "", querySelectorAll: () => [], querySelector: () => stub }
-      render(menu)
+    // The filter is the shared flyout; the fake keeps the markup it draws.
+    openFacetMenu: (anchor, spec) => {
+      const state = { view: spec.groups[0].key, page: { sources: 0 }, query: { sources: "" }, open: { sources: false } }
+      const menu = { className: "", innerHTML: "", querySelectorAll: () => [], querySelector: () => null }
+      sandbox.renderFacetMenu(menu, spec, state, () => {})
       menuHtml = menu.innerHTML
     },
+    closeSearchMenu() {},
+    searchMenuAnchor: null,
     esc: (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]),
     dlgSkills: dialog,
     dlgSkillContent: { shown: 0, showModal() { this.shown += 1 } },
     clearTimeout: () => {},
     setTimeout: () => 0,
-    $: (id) => (nodes[id] ??= { id, value: "", textContent: "", innerHTML: "", hidden: false, dataset: {}, querySelectorAll: () => [], classList: { toggle() {} } }),
+    $: (id) => (nodes[id] ??= { id, value: "", textContent: "", innerHTML: "", hidden: false, dataset: {}, querySelectorAll: () => [], classList: { toggle() {} }, setAttribute() {}, focus() {} }),
   }
   vm.createContext(sandbox)
+  const facets = readFileSync(new URL("js/facets.js", FRONTEND), "utf8")
+  // The field helpers and the flyout come from the real shared module.
+  vm.runInContext(facets.slice(0, facets.indexOf("/// The shared filter flyout.")), sandbox)
+  vm.runInContext(facets.slice(facets.indexOf("function renderFacetMenu")), sandbox)
+  sandbox.renderFacetMenu = vm.runInContext("renderFacetMenu", sandbox)
   vm.runInContext(
     source + "\nthis.render = renderSkillsDialog; this.open = openSkillContent; this.browse = renderSkillsSearch; this.menu = openSkillsSourceFilter; this.setInstalledQuery = (q) => { skillsInstalledQuery = q }; this.set = (l) => { skillsList = l }; this.setPopular = (r, e) => { skillsPopular = r; skillsBrowse = { mode: \"popular\", page: 0, sources: new Set(), search: null, error: e ?? \"\" } }; this.setSearch = (r, e) => { skillsBrowse = { mode: \"search\", page: 0, sources: new Set(), search: r, error: e ?? \"\" } }",
     sandbox,

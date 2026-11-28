@@ -1115,6 +1115,8 @@ function openSkillContent(skill) {
 }
 
 const SKILLS_PAGE_SIZE = 10
+// The provider filter pages its own list, six owners at a time.
+const SKILLS_FACET_PAGE_SIZE = 6
 /// The default view: the registry's all-time ranking, fetched once per session
 /// and paged from memory. `null` means it has not been loaded yet.
 let skillsPopular = null
@@ -1185,83 +1187,40 @@ async function runSkillsSearch() {
   renderSkillsSearch()
 }
 
-/// The provider filter is the log filter's facet: checkboxes, a pager and an
-/// optional search, so several providers can be shown at once. A click only
-/// narrows the whole list, not the visible page.
-const SKILLS_FACET_PAGE_SIZE = 6
-let skillsFacetPage = 0
-let skillsFacetQuery = ""
-let skillsFacetSearchOpen = false
-const SKILLS_FACET_SEARCH_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>`
-
+/// The provider filter is the shared facet menu, so it gets the checkbox list,
+/// its own pager and its search for free.
 function skillsSourceMenuEntries() {
   const all = skillsBrowse.mode === "popular" ? (skillsPopular ?? []) : (skillsBrowse.search ?? [])
   return [...new Set(all.map(skillSourceName).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"))
 }
 
-function refreshSkillsSourceMenu() {
-  renderSkillsSourceMenu(searchMenu)
-  if (searchMenuAnchor) positionSearchMenu(searchMenuAnchor)
-}
-
-function renderSkillsSourceMenu(menu) {
-  const entries = skillsSourceMenuEntries().filter((name) => !skillsFacetQuery || name.toLowerCase().includes(skillsFacetQuery.toLowerCase()))
-  const pages = Math.max(1, Math.ceil(entries.length / SKILLS_FACET_PAGE_SIZE))
-  skillsFacetPage = Math.min(skillsFacetPage, pages - 1)
-  const shown = entries.slice(skillsFacetPage * SKILLS_FACET_PAGE_SIZE, (skillsFacetPage + 1) * SKILLS_FACET_PAGE_SIZE)
-  menu.className = "search-menu log-filter-menu"
-  menu.innerHTML = `<div class="log-facet-options">${shown.length
-    ? shown.map((name) => `<label class="log-facet-option" data-tip="${esc(name)}"><input type="checkbox" value="${esc(name)}" ${skillsBrowse.sources.has(name) ? "checked" : ""}><span>${esc(name)}</span></label>`).join("")
-    : `<div class="empty-inline">${skillsFacetQuery ? "ничего не найдено" : "провайдеров пока нет"}</div>`}</div>
-    <div class="log-facet-footer">
-      <button type="button" data-facet-page="-1" aria-label="Предыдущая страница" ${skillsFacetPage === 0 ? "disabled" : ""}>‹</button>
-      <button type="button" data-facet-search aria-label="${skillsFacetSearchOpen ? "Скрыть поиск" : "Показать поиск"}" data-tip="Поиск" aria-pressed="${skillsFacetSearchOpen}">${SKILLS_FACET_SEARCH_ICON}</button>
-      <button type="button" data-facet-page="1" aria-label="Следующая страница" ${skillsFacetPage >= pages - 1 ? "disabled" : ""}>›</button>
-    </div>
-    ${skillsFacetSearchOpen ? `<input class="log-facet-search" type="search" aria-label="Поиск провайдера" placeholder="Поиск" value="${esc(skillsFacetQuery)}" autocomplete="off">` : ""}`
-  menu.querySelectorAll(".log-facet-option input").forEach((input) => (input.onchange = () => {
-    if (input.checked) skillsBrowse.sources.add(input.value)
-    else skillsBrowse.sources.delete(input.value)
-    // A new set of providers means the old page number means nothing.
-    skillsBrowse.page = 0
-    syncSkillsSourceFilter()
-    renderSkillsSearch()
-  }))
-  menu.querySelectorAll("[data-facet-page]").forEach((button) => (button.onclick = () => {
-    skillsFacetPage += Number(button.dataset.facetPage)
-    refreshSkillsSourceMenu()
-  }))
-  menu.querySelector("[data-facet-search]").onclick = () => {
-    skillsFacetSearchOpen = !skillsFacetSearchOpen
-    if (!skillsFacetSearchOpen) skillsFacetQuery = ""
-    skillsFacetPage = 0
-    refreshSkillsSourceMenu()
-    if (skillsFacetSearchOpen) menu.querySelector(".log-facet-search")?.focus()
-  }
-  menu.querySelector(".log-facet-search")?.addEventListener("input", (event) => {
-    skillsFacetQuery = event.target.value
-    skillsFacetPage = 0
-    refreshSkillsSourceMenu()
-    const input = menu.querySelector(".log-facet-search")
-    input?.focus()
-    input?.setSelectionRange(input.value.length, input.value.length)
-  })
+function syncSkillsSourceFilter() {
+  const count = skillsBrowse.sources.size
+  syncFacetButton("skills-source-filter", count > 0, count ? `Провайдеров: ${count}` : "Фильтр по провайдеру")
 }
 
 function openSkillsSourceFilter() {
-  skillsFacetPage = 0
-  skillsFacetQuery = ""
-  skillsFacetSearchOpen = false
-  openSearchMenuContent($("skills-source-filter"), renderSkillsSourceMenu)
-}
-
-/// The button says how many providers are picked: the list itself shows the
-/// effect, so no extra line is needed above it.
-function syncSkillsSourceFilter() {
-  const filter = $("skills-source-filter")
-  const count = skillsBrowse.sources.size
-  filter.classList.toggle("is-active", count > 0)
-  filter.dataset.tip = count ? `Провайдеров: ${count}` : "Фильтр по провайдеру"
+  openFacetMenu($("skills-source-filter"), {
+    groups: [{
+      key: "sources",
+      label: "По провайдеру",
+      paged: true,
+      pageSize: SKILLS_FACET_PAGE_SIZE,
+      searchable: true,
+      searchLabel: "Поиск провайдера",
+      empty: "провайдеров пока нет",
+      entries: () => skillsSourceMenuEntries().map((name) => ({ value: name, label: name, tip: name })),
+      selected: () => skillsBrowse.sources,
+      toggle: (value, checked) => {
+        if (checked) skillsBrowse.sources.add(value)
+        else skillsBrowse.sources.delete(value)
+        // A new set of providers means the old page number means nothing.
+        skillsBrowse.page = 0
+        syncSkillsSourceFilter()
+        renderSkillsSearch()
+      },
+    }],
+  })
 }
 
 function renderSkillsSearch() {
@@ -1292,32 +1251,39 @@ function renderSkillsSearch() {
   }))
 }
 
-$("skills-search").oninput = () => {
-  clearTimeout(skillsSearchQuery)
-  // One request per pause, not per keystroke: the registry has a rate limit.
-  skillsSearchQuery = setTimeout(runSkillsSearch, 350)
-}
-$("skills-source-filter").onclick = openSkillsSourceFilter
-$("skills-search-clear").onclick = () => {
-  $("skills-search").value = ""
-  // Like every clear button here: it resets the facet too, not only the query.
-  skillsBrowse.sources.clear()
-  syncSkillsSourceFilter()
-  skillsBrowse.mode = "popular"
-  skillsBrowse.search = null
-  skillsBrowse.page = 0
-  if (!skillsPopular) ensurePopularSkills()
-  else renderSkillsSearch()
-}
-$("skills-installed-search").oninput = () => {
-  skillsInstalledQuery = $("skills-installed-search").value.trim()
-  renderSkillsDialog()
-}
-$("skills-installed-search-clear").onclick = () => {
-  $("skills-installed-search").value = ""
-  skillsInstalledQuery = ""
-  renderSkillsDialog()
-}
+bindSearchField({
+  input: "skills-search",
+  clear: "skills-search-clear",
+  filter: "skills-source-filter",
+  onInput: () => {
+    clearTimeout(skillsSearchQuery)
+    // One request per pause, not per keystroke: the registry has a rate limit.
+    skillsSearchQuery = setTimeout(runSkillsSearch, 350)
+  },
+  // Like every clear button here: the facet goes too, not only the query.
+  onReset: () => {
+    skillsBrowse.sources.clear()
+    syncSkillsSourceFilter()
+    skillsBrowse.mode = "popular"
+    skillsBrowse.search = null
+    skillsBrowse.page = 0
+    if (!skillsPopular) ensurePopularSkills()
+    else renderSkillsSearch()
+  },
+  onFilter: openSkillsSourceFilter,
+})
+bindSearchField({
+  input: "skills-installed-search",
+  clear: "skills-installed-search-clear",
+  onInput: (value) => {
+    skillsInstalledQuery = value.trim()
+    renderSkillsDialog()
+  },
+  onReset: () => {
+    skillsInstalledQuery = ""
+    renderSkillsDialog()
+  },
+})
 $("image-settings-cancel").onclick = () => dlgImageSettings.close()
 
 function renderImageSkillStatus(state = {}) {

@@ -287,10 +287,6 @@ const uptimeFilterProviders = new Set()
 let uptimeTabWindow = "24h"
 let uptimeTabGroup = "providers"
 const UPTIME_FILTER_PAGE_SIZE = 10
-let uptimeFilterView = "providers"
-let uptimeFilterSearch = { providers: "" }
-let uptimeFilterSearchOpen = { providers: false }
-let uptimeFilterPage = { providers: 0 }
 let uptimeFilterProviderDraft = new Set()
 let uptimeFilterThreshold = null
 // The slider's own position, kept while the threshold is off, so switching a
@@ -519,10 +515,7 @@ function renderUptimeTab() {
         .join("")}</div></article></div>`
     : emptyStateHtml("нет моделей с аптаймом по текущему фильтру")
 
-  $("uptime-search-filter").classList.toggle(
-    "is-active",
-    uptimeFilterProviders.size > 0 || uptimeFilterThreshold != null,
-  )
+  syncFacetButton("uptime-search-filter", uptimeFilterProviders.size > 0 || uptimeFilterThreshold != null)
 }
 
 /// Groups, search and filters all end in one redraw of the tab.
@@ -546,15 +539,11 @@ function toggleUptimeProvider(provider) {
 }
 
 // --- Filter menu ------------------------------------------------------------
-// Two tabs, like the logs filter: a paged provider list and an uptime threshold.
-
-const uptimeFilterGroups = [["providers", "По провайдеру"], ["threshold", "Порог аптайма"]]
+// The shared flyout with two tabs: a paged provider list and an uptime
+// threshold that is a custom panel, not a checkbox list.
 
 function uptimeFilterEntries() {
-  const query = uptimeFilterSearch.providers.trim().toLowerCase()
-  return uptimeProviders()
-    .filter((provider) => !query || provider.toLowerCase().includes(query))
-    .map((provider) => ({ value: provider, label: provider, tip: provider }))
+  return uptimeProviders().map((provider) => ({ value: provider, label: provider, tip: provider }))
 }
 
 function uptimeThresholdHtml() {
@@ -570,65 +559,8 @@ function uptimeThresholdHtml() {
   </div>`
 }
 
-function renderUptimeFilterMenu(menu) {
-  const view = uptimeFilterView
-  const entries = view === "providers" ? uptimeFilterEntries() : []
-  const pages = Math.max(1, Math.ceil(entries.length / UPTIME_FILTER_PAGE_SIZE))
-  uptimeFilterPage.providers = Math.min(uptimeFilterPage.providers, pages - 1)
-  const page = entries.slice(
-    uptimeFilterPage.providers * UPTIME_FILTER_PAGE_SIZE,
-    (uptimeFilterPage.providers + 1) * UPTIME_FILTER_PAGE_SIZE,
-  )
-  menu.className = "search-menu log-filter-menu uptime-filter-menu"
-  menu.innerHTML = `<div class="log-filter-tabs">${uptimeFilterGroups
-    .map(([key, label]) => `<button type="button" data-uptime-filter-view="${key}" class="${view === key ? "active" : ""}" aria-pressed="${view === key}">${label}</button>`)
-    .join("")}</div>
-  ${view === "providers"
-    ? `<div class="log-facet-options">${
-        page.length
-          ? page.map((entry) => `<label class="log-facet-option" data-tip="${esc(entry.tip)}"><input type="checkbox" value="${esc(entry.value)}" ${uptimeFilterProviderDraft.has(entry.value) ? "checked" : ""}><span>${esc(entry.label)}</span></label>`).join("")
-          : `<div class="empty-inline">${uptimeFilterSearch.providers.trim() ? "ничего не найдено" : "провайдеров со скриптом нет"}</div>`
-      }</div>
-      <div class="log-facet-footer"><button type="button" data-uptime-page="-1" aria-label="Предыдущая страница" ${uptimeFilterPage.providers === 0 ? "disabled" : ""}>‹</button><button type="button" data-uptime-filter-search aria-label="${uptimeFilterSearchOpen.providers ? "Скрыть поиск" : "Показать поиск"}" data-tip="Поиск" aria-pressed="${uptimeFilterSearchOpen.providers}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg></button><button type="button" data-uptime-page="1" aria-label="Следующая страница" ${uptimeFilterPage.providers >= pages - 1 ? "disabled" : ""}>›</button></div>
-      ${uptimeFilterSearchOpen.providers ? `<input class="log-facet-search" type="search" aria-label="Поиск провайдера" placeholder="Провайдер" value="${esc(uptimeFilterSearch.providers)}" autocomplete="off">` : ""}`
-    : uptimeThresholdHtml()}`
-
-  menu.querySelectorAll("[data-uptime-filter-view]").forEach((button) => {
-    button.onclick = () => {
-      uptimeFilterView = button.dataset.uptimeFilterView
-      refreshUptimeFilterMenu()
-    }
-  })
-  menu.querySelectorAll(".log-facet-option input").forEach((input) => {
-    input.onchange = () => {
-      if (input.checked) uptimeFilterProviderDraft.add(input.value)
-      else uptimeFilterProviderDraft.delete(input.value)
-      uptimeFilterProviders.clear()
-      for (const provider of uptimeFilterProviderDraft) uptimeFilterProviders.add(provider)
-      renderUptimeTab()
-    }
-  })
-  menu.querySelectorAll("[data-uptime-page]").forEach((button) => {
-    button.onclick = () => {
-      uptimeFilterPage.providers += Number(button.dataset.uptimePage)
-      refreshUptimeFilterMenu()
-    }
-  })
-  menu.querySelector("[data-uptime-filter-search]")?.addEventListener("click", () => {
-    uptimeFilterSearchOpen.providers = !uptimeFilterSearchOpen.providers
-    if (!uptimeFilterSearchOpen.providers) uptimeFilterSearch.providers = ""
-    uptimeFilterPage.providers = 0
-    refreshUptimeFilterMenu()
-    if (uptimeFilterSearchOpen.providers) menu.querySelector(".log-facet-search")?.focus()
-  })
-  menu.querySelector(".log-facet-search")?.addEventListener("input", (event) => {
-    uptimeFilterSearch.providers = event.target.value
-    uptimeFilterPage.providers = 0
-    refreshUptimeFilterMenu()
-    const input = menu.querySelector(".log-facet-search")
-    input?.focus()
-    input?.setSelectionRange(input.value.length, input.value.length)
-  })
+/// The threshold tab has no list and no pager, so its own wiring lives here.
+function wireUptimeThreshold(menu, refresh) {
   // The slider picks the number while the user drags it; the list is redrawn
   // only when the pointer is released (`change`), so dragging through other
   // values does not rebuild the tab on every pixel.
@@ -658,7 +590,7 @@ function renderUptimeFilterMenu(menu) {
   menu.querySelectorAll("[data-uptime-threshold-off]").forEach((button) => {
     button.onclick = () => {
       uptimeFilterThreshold = null
-      refreshUptimeFilterMenu()
+      refresh()
       renderUptimeTab()
     }
   })
@@ -668,42 +600,68 @@ function renderUptimeFilterMenu(menu) {
       // A direction with no threshold would leave the switch dead, so restore
       // the last slider value when the user enables filtering again.
       if (uptimeFilterThreshold == null) uptimeFilterThreshold = uptimeThresholdValue
-      refreshUptimeFilterMenu()
+      refresh()
       renderUptimeTab()
     }
   })
 }
 
-function refreshUptimeFilterMenu() {
-  renderUptimeFilterMenu(searchMenu)
-  if (searchMenuAnchor) positionSearchMenu(searchMenuAnchor)
+function uptimeFilterSpec() {
+  return {
+    menuClass: "uptime-filter-menu",
+    pageSize: UPTIME_FILTER_PAGE_SIZE,
+    groups: [
+      {
+        key: "providers",
+        label: "По провайдеру",
+        paged: true,
+        searchable: true,
+        searchLabel: "Поиск провайдера",
+        empty: "провайдеров со скриптом нет",
+        entries: uptimeFilterEntries,
+        selected: () => uptimeFilterProviderDraft,
+        toggle: (value, checked) => {
+          if (checked) uptimeFilterProviderDraft.add(value)
+          else uptimeFilterProviderDraft.delete(value)
+          uptimeFilterProviders.clear()
+          for (const provider of uptimeFilterProviderDraft) uptimeFilterProviders.add(provider)
+          renderUptimeTab()
+        },
+      },
+      {
+        key: "threshold",
+        label: "Порог аптайма",
+        panel: uptimeThresholdHtml,
+        wire: wireUptimeThreshold,
+      },
+    ],
+  }
 }
 
 $("uptime-groups").querySelectorAll("[data-uptime-group]").forEach((button) => {
   button.onclick = () => showUptimeGroup(button.dataset.uptimeGroup)
 })
-$("uptime-search").oninput = (event) => {
-  uptimeQuery = event.target.value
-  renderUptimeTab()
-}
-$("uptime-search-clear").onclick = () => {
-  uptimeQuery = ""
-  $("uptime-search").value = ""
-  uptimeFilterProviders.clear()
-  uptimeFilterProviderDraft.clear()
-  uptimeFilterThreshold = null
-  uptimeFilterSearch.providers = ""
-  closeSearchMenu()
-  renderUptimeTab()
-  $("uptime-search").focus()
-}
-$("uptime-search-filter").onclick = () => {
-  uptimeFilterProviderDraft = new Set(uptimeFilterProviders)
-  openSearchMenuContent($("uptime-search-filter"), renderUptimeFilterMenu, () => {
-    uptimeFilterSearchOpen.providers = false
-    uptimeFilterSearch.providers = ""
-  })
-}
+bindSearchField({
+  input: "uptime-search",
+  clear: "uptime-search-clear",
+  filter: "uptime-search-filter",
+  onInput: (value) => {
+    uptimeQuery = value
+    renderUptimeTab()
+  },
+  // One button resets the whole filter bar: query, providers, threshold.
+  onReset: () => {
+    uptimeFilterProviders.clear()
+    uptimeFilterProviderDraft.clear()
+    uptimeFilterThreshold = null
+    syncFacetButton("uptime-search-filter", false, "Фильтр")
+    renderUptimeTab()
+  },
+  onFilter: () => {
+    uptimeFilterProviderDraft = new Set(uptimeFilterProviders)
+    openFacetMenu($("uptime-search-filter"), uptimeFilterSpec())
+  },
+})
 // The card head is a button: one click folds the provider's models away.
 $("uptime-providers").addEventListener("click", (event) => {
   const toggle = event.target.closest("[data-uptime-toggle]")

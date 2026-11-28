@@ -605,6 +605,14 @@
      resolve against the label's own inline width; inside a block pane the
      field collapsed and its absolute buttons fell below the box. */
   .search-field { display: block; position: relative; flex: 1 1 220px; min-width: 180px; }
+  /* Optional: the search row follows the page while the list scrolls under it.
+     A sticky item cannot leave its own flex row, so the row that holds the
+     marked field is what actually sticks. */
+  .search-field.is-sticky,
+  .filter-bar:has(> .search-field.is-sticky),
+  .log-controls:has(> .search-field.is-sticky) { position: sticky; top: 0; z-index: 5; }
+  .filter-bar:has(> .search-field.is-sticky),
+  .log-controls:has(> .search-field.is-sticky) { padding: 6px 0 8px; background: var(--bg); }
   .search-field input { width: 100%; padding-right: 32px; }
   /* One centered glyph instead of a circle plus a separately rotated handle:
      the two pieces drifted apart and the circle sat above the field center. */
@@ -655,8 +663,7 @@
   .log-facet-option { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 10px; border-radius: 7px; color: var(--text); font-size: 13px; cursor: pointer; user-select: none; min-width: 0; }
   .log-facet-option:hover { background: var(--surface-hover); }
   .log-facet-option span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .log-facet-footer { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
-  /* Tags tab: paging either side of the search and registry buttons. */
+  .log-facet-footer { display: grid; grid-template-columns: repeat(var(--facet-slots, 3), minmax(0, 1fr)); gap: 4px; }
   .log-facet-footer.is-tags { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .log-facet-footer button { display: inline-grid; place-items: center; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; }
   .log-facet-footer button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

@@ -153,93 +153,48 @@ function wireTagPicker(containerId, getSelected, setSelected, rerender) {
 }
 
 // --- Filter flyout with tags ------------------------------------------------
-// Same shape as the log filter: tabs on top, the list below, paging at the
-// bottom. The tags tab edits the registry as well as filtering on it.
+// The shared flyout with a second tab: besides the given checks it edits the
+// tag registry and filters on it.
 
 const TAG_FACET_PAGE_SIZE = 6
 
 function openTagFilterMenu(anchor, { checks = [], checked = () => false, tagSet, onChecksChange, onTagsChange, rerender }) {
-  let view = "filter"
-  let page = 0
-  let query = ""
-  let searchOpen = false
-  const refresh = () => {
-    render(searchMenu)
-    positionSearchMenu(anchor)
+  const checkGroup = {
+    key: "filter",
+    label: "Фильтр",
+    empty: "нечего фильтровать",
+    entries: () => checks.map(({ value, label }) => ({ value, label, tip: label })),
+    selected: () => new Set(checks.map(({ value }) => value).filter(checked)),
+    toggle: (value) => onChecksChange(value),
   }
-  const render = (menu) => {
-    const tags = tagRegistryNames()
-    const isTags = view === "tags"
-    const needle = query.trim().toLowerCase()
-    const entries = needle ? tags.filter((tag) => tag.toLowerCase().includes(needle)) : tags
-    const pages = Math.max(1, Math.ceil(entries.length / TAG_FACET_PAGE_SIZE))
-    if (page > pages - 1) page = pages - 1
-    const shown = isTags ? entries.slice(page * TAG_FACET_PAGE_SIZE, (page + 1) * TAG_FACET_PAGE_SIZE) : entries
-    menu.className = "search-menu log-filter-menu"
-    menu.innerHTML = `<div class="log-filter-tabs">
-        <button type="button" data-view="filter" class="${view === "filter" ? "active" : ""}" aria-pressed="${view === "filter"}">Фильтр</button>
-        <button type="button" data-view="tags" class="${view === "tags" ? "active" : ""}" aria-pressed="${view === "tags"}">Теги</button>
-      </div>
-      <div class="log-facet-options">${
-        isTags
-          ? shown.length
-            ? shown.map((tag) => `<label class="log-facet-option" data-tip="${esc(tag)}"><input type="checkbox" value="${esc(tag)}" ${tagSet.has(tag) ? "checked" : ""}><span class="tag-chip" style="--tag-color:${tagColor(tag)}">${esc(tag)}</span></label>`).join("")
-            : `<div class="empty-inline">${needle ? "ничего не найдено" : "тегов пока нет"}</div>`
-          : checks.map(({ value, label }) => `<label class="log-facet-option"><input type="checkbox" value="${esc(value)}" ${checked(value) ? "checked" : ""}><span>${esc(label)}</span></label>`).join("")
-      }</div>
-      ${isTags
-        ? `<div class="log-facet-footer is-tags">
-            <button type="button" data-facet-page="-1" aria-label="Предыдущая страница" ${page === 0 ? "disabled" : ""}>‹</button>
-            <button type="button" data-tag-search-toggle aria-label="${searchOpen ? "Скрыть поиск" : "Поиск тегов"}" data-tip="${searchOpen ? "Скрыть поиск" : "Поиск"}" aria-pressed="${searchOpen}">${TAG_SEARCH_ICON}</button>
-            <button type="button" data-tag-manage aria-label="Изменить теги" data-tip="Добавить или переименовать">${TAG_EDIT_ICON}</button>
-            <button type="button" data-facet-page="1" aria-label="Следующая страница" ${page >= pages - 1 ? "disabled" : ""}>›</button>
-          </div>
-          ${searchOpen ? `<input class="log-facet-search" type="search" aria-label="Поиск тегов" placeholder="Поиск" value="${esc(query)}" autocomplete="off">` : ""}`
-        : ""}`
-    menu.querySelectorAll("[data-view]").forEach((button) => (button.onclick = () => {
-      view = button.dataset.view
-      page = 0
-      query = ""
-      searchOpen = false
-      refresh()
-    }))
-    if (!isTags) {
-      menu.querySelectorAll("input[value]").forEach((box) => (box.onchange = () => {
-        onChecksChange(box.value)
+  const tagGroup = {
+    key: "tags",
+    label: "Теги",
+    paged: true,
+    pageSize: TAG_FACET_PAGE_SIZE,
+    searchable: true,
+    searchLabel: "Поиск тегов",
+    empty: "тегов пока нет",
+    entries: () => tagRegistryNames().map((tag) => ({
+      value: tag,
+      label: tag,
+      tip: tag,
+      html: `<span class="tag-chip" style="--tag-color:${tagColor(tag)}">${esc(tag)}</span>`,
+    })),
+    selected: () => tagSet,
+    toggle: (value) => onTagsChange(value),
+    extra: [{
+      id: "manage",
+      icon: TAG_EDIT_ICON,
+      tip: "Добавить или переименовать",
+      // The registry may add tags, so rebuild the list and the underlying cards.
+      onclick: (menu, refresh) => openTagRegistry(() => {
         refresh()
-      }))
-      return
-    }
-    menu.querySelectorAll("input[value]").forEach((box) => (box.onchange = () => {
-      onTagsChange(box.value)
-      refresh()
-    }))
-    menu.querySelectorAll("[data-facet-page]").forEach((button) => (button.onclick = () => {
-      page += Number(button.dataset.facetPage)
-      refresh()
-    }))
-    menu.querySelector("[data-tag-search-toggle]").onclick = () => {
-      searchOpen = !searchOpen
-      if (!searchOpen) query = ""
-      page = 0
-      refresh()
-      if (searchOpen) menu.querySelector(".log-facet-search")?.focus()
-    }
-    menu.querySelector(".log-facet-search")?.addEventListener("input", (event) => {
-      query = event.target.value
-      page = 0
-      refresh()
-      const input = searchMenu.querySelector(".log-facet-search")
-      input?.focus()
-      input?.setSelectionRange(input.value.length, input.value.length)
-    })
-    // The registry may add tags, so rebuild the list and the underlying cards.
-    menu.querySelector("[data-tag-manage]").onclick = () => openTagRegistry(() => {
-      refresh()
-      rerender?.()
-    })
+        rerender?.()
+      }),
+    }],
   }
-  openSearchMenuContent(anchor, render)
+  openFacetMenu(anchor, { groups: [checkGroup, tagGroup] })
 }
 
 
