@@ -322,6 +322,7 @@ bindSearchField({
     renderLogs()
   },
   onReset: () => {
+    logQuery = ""
     logFilters.clear()
     logChatFilters.clear()
     logModelFilters.clear()

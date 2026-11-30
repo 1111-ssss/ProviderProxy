@@ -476,6 +476,7 @@ test("clearing the log search resets the query, page and visible input", () => {
   button.onclick()
   // Reset runs the field's own handler: the query lives in the render closure.
   assert.ok(renders >= 1, "the list is redrawn")
+  assert.equal(sandbox.logQuery, "", "the clear button drops the query itself")
   assert.equal(sandbox.logFilters.size, 0, "the clear button drops the event filter too")
   assert.equal(sandbox.logChatFilters.size, 0, "chat filter is cleared as well")
   assert.equal(sandbox.logModelFilters.size, 0, "model filter is cleared as well")
