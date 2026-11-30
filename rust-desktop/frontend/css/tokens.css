@@ -388,6 +388,132 @@
     --tooltip-bg: #fffaf3;
     --chart-in: #907aa9; --chart-out: #d7827e; --chart-req: #56949f;
   }
+  /* Everforest Dark (medium). */
+  body[data-theme="everforest"],
+  [data-theme-preview="everforest"] {
+    color-scheme: dark;
+    --bg: #2d353b; --panel: #272e33; --panel-raised: #343f44;
+    --surface: #343f44; --surface-hover: #3d484d;
+    --border: #3d484d; --border-strong: #475258;
+    --text: #d3c6aa; --muted: #9da9a0; --faint: #7a8478;
+    --accent: #a7c080; --accent-strong: #83c092;
+    --success: #a7c080; --warning: #dbbc7f; --danger: #e67e80;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .38);
+    --body-background: radial-gradient(circle at 50% -20%, #343f44 0, var(--bg) 52%);
+    --section-background: rgba(39, 46, 51, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #272e33; --primary-hover: #83c092; --disabled-background: var(--surface);
+    --surface-inset: rgba(35, 42, 46, .5);
+    --surface-soft: rgba(52, 63, 68, .6);
+    --switch-track: #475258; --switch-knob: #d3c6aa; --switch-on: #a7c080;
+    --tooltip-bg: #272e33;
+    --chart-in: #7fbbb3; --chart-out: #d699b6; --chart-req: #a7c080;
+  }
+  /* Material Palenight. */
+  body[data-theme="palenight"],
+  [data-theme-preview="palenight"] {
+    color-scheme: dark;
+    --bg: #292d3e; --panel: #1e2132; --panel-raised: #32364a;
+    --surface: #32364a; --surface-hover: #3a3f58;
+    --border: #3a3f58; --border-strong: #4b526d;
+    --text: #a6accd; --muted: #8b93b8; --faint: #676e95;
+    --accent: #82aaff; --accent-strong: #89ddff;
+    --success: #c3e88d; --warning: #ffcb6b; --danger: #f07178;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .42);
+    --body-background: radial-gradient(circle at 50% -20%, #32364a 0, var(--bg) 52%);
+    --section-background: rgba(30, 33, 50, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #1e2132; --primary-hover: #89ddff; --disabled-background: var(--surface);
+    --surface-inset: rgba(23, 26, 40, .5);
+    --surface-soft: rgba(50, 54, 74, .6);
+    --switch-track: #4b526d; --switch-knob: #a6accd; --switch-on: #c3e88d;
+    --tooltip-bg: #1e2132;
+    --chart-in: #82aaff; --chart-out: #c792ea; --chart-req: #c3e88d;
+  }
+  /* Synthwave '84. */
+  body[data-theme="synthwave"],
+  [data-theme-preview="synthwave"] {
+    color-scheme: dark;
+    --bg: #262335; --panel: #1e1a2e; --panel-raised: #34294f;
+    --surface: #34294f; --surface-hover: #40315f;
+    --border: #40315f; --border-strong: #51407a;
+    --text: #f0eef5; --muted: #b8b3c9; --faint: #84809a;
+    --accent: #f97e72; --accent-strong: #ff7edb;
+    --success: #72f1b8; --warning: #fede5d; --danger: #fe4450;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .5);
+    --body-background: radial-gradient(circle at 50% -20%, #3a2d59 0, var(--bg) 52%);
+    --section-background: rgba(30, 26, 46, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #1e1a2e; --primary-hover: #ff7edb; --disabled-background: var(--surface);
+    --surface-inset: rgba(24, 20, 36, .55);
+    --surface-soft: rgba(52, 41, 79, .6);
+    --switch-track: #51407a; --switch-knob: #f0eef5; --switch-on: #72f1b8;
+    --tooltip-bg: #1e1a2e;
+    --chart-in: #36f9f6; --chart-out: #ff7edb; --chart-req: #72f1b8;
+  }
+  /* Horizon. */
+  body[data-theme="horizon"],
+  [data-theme-preview="horizon"] {
+    color-scheme: dark;
+    --bg: #1c1e26; --panel: #16171d; --panel-raised: #232530;
+    --surface: #232530; --surface-hover: #2e303e;
+    --border: #2e303e; --border-strong: #3f4157;
+    --text: #d5d8da; --muted: #9da0a8; --faint: #6c6f93;
+    --accent: #e95678; --accent-strong: #fab795;
+    --success: #29d398; --warning: #fab795; --danger: #ec6a88;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .42);
+    --body-background: radial-gradient(circle at 50% -20%, #232530 0, var(--bg) 52%);
+    --section-background: rgba(22, 23, 29, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #1c1e26; --primary-hover: #fab795; --disabled-background: var(--surface);
+    --surface-inset: rgba(18, 19, 24, .5);
+    --surface-soft: rgba(35, 37, 48, .6);
+    --switch-track: #3f4157; --switch-knob: #d5d8da; --switch-on: #29d398;
+    --tooltip-bg: #16171d;
+    --chart-in: #25b0bc; --chart-out: #b877db; --chart-req: #29d398;
+  }
+  /* Zenburn. */
+  body[data-theme="zenburn"],
+  [data-theme-preview="zenburn"] {
+    color-scheme: dark;
+    --bg: #3f3f3f; --panel: #353535; --panel-raised: #4a4a4a;
+    --surface: #4a4a4a; --surface-hover: #555555;
+    --border: #555555; --border-strong: #656565;
+    --text: #dcdccc; --muted: #b8b8b0; --faint: #909088;
+    --accent: #8cd0d3; --accent-strong: #93e0e3;
+    --success: #7f9f7f; --warning: #f0dfaf; --danger: #cc9393;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .38);
+    --body-background: radial-gradient(circle at 50% -20%, #4a4a4a 0, var(--bg) 52%);
+    --section-background: rgba(53, 53, 53, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #353535; --primary-hover: #93e0e3; --disabled-background: var(--surface);
+    --surface-inset: rgba(45, 45, 45, .5);
+    --surface-soft: rgba(74, 74, 74, .6);
+    --switch-track: #656565; --switch-knob: #dcdccc; --switch-on: #7f9f7f;
+    --tooltip-bg: #353535;
+    --chart-in: #8cd0d3; --chart-out: #dc8cc3; --chart-req: #7f9f7f;
+  }
+  /* Vesper. */
+  body[data-theme="vesper"],
+  [data-theme-preview="vesper"] {
+    color-scheme: dark;
+    --bg: #101010; --panel: #161616; --panel-raised: #1c1c1c;
+    --surface: #232323; --surface-hover: #2b2b2b;
+    --border: #2b2b2b; --border-strong: #3a3a3a;
+    --text: #ffffff; --muted: #a0a0a0; --faint: #6e6e6e;
+    --accent: #ffc799; --accent-strong: #ffc799;
+    --success: #99ffe4; --warning: #ffc799; --danger: #ff8080;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .6);
+    --body-background: radial-gradient(circle at 50% -20%, #1c1c1c 0, var(--bg) 52%);
+    --section-background: rgba(22, 22, 22, .92);
+    --control-background: var(--surface); --control-hover: var(--surface-hover);
+    --primary-text: #101010; --primary-hover: #ffd7b0; --disabled-background: var(--surface);
+    --surface-inset: rgba(12, 12, 12, .6);
+    --surface-soft: rgba(35, 35, 35, .6);
+    --switch-track: #3a3a3a; --switch-knob: #ffffff; --switch-on: #99ffe4;
+    --tooltip-bg: #161616;
+    --chart-in: #ffc799; --chart-out: #99ffe4; --chart-req: #99ffe4;
+  }
   /* "System" follows the OS. The dark values come from :root; the light media
      query below swaps in the light palette only when the desktop is light. */
   @media (prefers-color-scheme: light) {

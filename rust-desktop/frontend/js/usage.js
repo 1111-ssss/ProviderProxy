@@ -246,8 +246,148 @@ function renderUsageHourChart(u, report, today) {
 // Compact two-row-per-record table: Имя | Req | OK/429/Err | вход/выход.
 // Errors hide inside one cell so a long list stays readable without a scroll
 // bar.
-function usageCompactTable(obj) {
-  const rows = Object.entries(obj ?? {})
+function usageSearchRows(query, data) {
+  const q = String(query ?? "").trim().toLowerCase()
+  const providers = Object.entries(data.providers ?? {}).map(([name, stat]) => ({ name, stat }))
+  const models = Object.entries(data.models ?? {}).map(([name, stat]) => ({ name, stat }))
+  const chains = Object.entries(data.chains ?? {}).map(([name, chain]) => ({ name, stat: data.chainStats?.[name] ?? {}, chain }))
+  if (!q) return { providers, models, chains }
+  const p = new Set(providers.filter((r) => r.name.toLowerCase().includes(q)).map((r) => r.name))
+  const m = new Set(models.filter((r) => r.name.toLowerCase().includes(q)).map((r) => r.name))
+  const c = new Set(chains.filter((r) => r.name.toLowerCase().includes(q) || (r.chain.upstreams ?? []).some((u) => `${u.provider}/${u.model}`.toLowerCase().includes(q))).map((r) => r.name))
+  for (const [name, chain] of Object.entries(data.chains ?? {})) {
+    const upstreams = chain.upstreams ?? []
+    if (upstreams.some((u) => p.has(u.provider) || m.has(`${u.provider}/${u.model}`))) c.add(name)
+  }
+  for (const [name, chain] of Object.entries(data.chains ?? {})) if (c.has(name)) {
+    for (const u of chain.upstreams ?? []) { p.add(u.provider); m.add(`${u.provider}/${u.model}`) }
+  }
+  return {
+    providers: providers.filter((r) => p.has(r.name)),
+    models: models.filter((r) => m.has(r.name)),
+    chains: chains.filter((r) => c.has(r.name)),
+  }
+}
+
+function usageChainStats(chains, models) {
+  return Object.fromEntries(Object.entries(chains ?? {}).map(([name, chain]) => {
+    const total = { requests: 0, ok: 0, limits: 0, errors: 0, tokensIn: 0, tokensOut: 0, streamMs: 0 }
+    for (const upstream of chain.upstreams ?? []) {
+      const stat = models?.[`${upstream.provider}/${upstream.model}`]
+      if (stat) for (const key of Object.keys(total)) total[key] += Number(stat[key]) || 0
+    }
+    return [name, total]
+  }))
+}
+
+let usageTableQuery = ""
+let usageTableSort = { key: "requests", dir: -1 }
+let usageTableContext = null
+let usageTableFilter = { providers: new Set(), chains: new Set() }
+function usageTableSortRows(rows) {
+  const value = (row) => {
+    const stat = row.stat ?? {}
+    switch (usageTableSort.key) {
+      case "name": return row.name
+      // Input tokens only: the column shows вход/выход but sorts by вход.
+      case "tokensIn": return Number(stat.tokensIn) || 0
+      case "speed": return (Number(stat.streamMs) || 0) > 0 ? (Number(stat.tokensOut) || 0) / (Number(stat.streamMs) / 1000) : 0
+      case "problem": return (Number(stat.requests) || 0) > 0 ? ((Number(stat.limits) || 0) + (Number(stat.errors) || 0)) / Number(stat.requests) : 0
+      default: return Number(stat.requests) || 0
+    }
+  }
+  return [...rows].sort((a, b) => {
+    const av = value(a)
+    const bv = value(b)
+    return (typeof av === "string" ? av.localeCompare(bv, "ru") : av - bv) * usageTableSort.dir
+  })
+}
+function renderUsageTables() {
+  if (!usageTableContext) return
+  const matches = usageSearchRows(usageTableQuery, { ...usageTableContext.day, chains: usageTableContext.chains, chainStats: usageTableContext.chainStats })
+  const selectedProviders = usageTableFilter.providers
+  const selectedChains = usageTableFilter.chains
+  if (selectedProviders.size || selectedChains.size) {
+    const providers = new Set(selectedProviders)
+    const chains = new Set(selectedChains)
+    const models = new Set()
+    for (const [chainName, chain] of Object.entries(usageTableContext.chains)) {
+      const upstreams = chain.upstreams ?? []
+      if (chains.has(chainName) || upstreams.some((u) => providers.has(u.provider))) {
+        chains.add(chainName)
+        for (const u of upstreams) { providers.add(u.provider); models.add(`${u.provider}/${u.model}`) }
+      }
+    }
+    matches.providers = matches.providers.filter((r) => providers.has(r.name))
+    matches.models = matches.models.filter((r) => models.has(r.name) || providers.has(r.name.split("/")[0]))
+    matches.chains = matches.chains.filter((r) => chains.has(r.name))
+  }
+  for (const kind of ["providers", "chains", "models"]) {
+    const table = $(`u-${kind}`)
+    table.innerHTML = usageCompactTable(Object.fromEntries(matches[kind].map(({ name, stat }) => [name, stat])), true)
+    table.querySelectorAll("th[data-usage-sort]").forEach((header) => {
+      header.onclick = () => {
+        const key = header.dataset.usageSort
+        usageTableSort = { key, dir: usageTableSort.key === key ? -usageTableSort.dir : -1 }
+        renderUsageTables()
+      }
+    })
+  }
+  const count = $("u-provider-tables-count")
+  if (count) count.textContent = usageTableQuery || usageTableFilter.providers.size || usageTableFilter.chains.size
+    ? `${matches.providers.length + matches.chains.length + matches.models.length} совпадений`
+    : ""
+  syncFacetButton("u-provider-tables-filter", usageTableFilter.providers.size + usageTableFilter.chains.size > 0)
+}
+function bindUsageTableSearch() {
+  const input = $("u-provider-tables-search")
+  if (!input) return
+  bindSearchField({
+    input: "u-provider-tables-search",
+    clear: "u-provider-tables-clear",
+    filter: "u-provider-tables-filter",
+    onInput: (value) => { usageTableQuery = value; renderUsageTables() },
+    onReset: () => { usageTableQuery = ""; usageTableFilter = { providers: new Set(), chains: new Set() }; syncFacetButton("u-provider-tables-filter", false); renderUsageTables() },
+    onFilter: () => {
+    const menu = openFacetMenu($("u-provider-tables-filter"), {
+      groups: [
+        { key: "providers", label: "Провайдеры", paged: true, searchable: true, entries: () => usageFilterEntries("providers"), selected: () => usageTableFilter.providers, toggle: (value, checked) => { checked ? usageTableFilter.providers.add(value) : usageTableFilter.providers.delete(value); renderUsageTables(); syncFacetButton("u-provider-tables-filter", usageTableFilter.providers.size + usageTableFilter.chains.size > 0) } },
+        { key: "chains", label: "Цепочки", paged: true, searchable: true, entries: () => usageFilterEntries("chains"), selected: () => usageTableFilter.chains, toggle: (value, checked) => { checked ? usageTableFilter.chains.add(value) : usageTableFilter.chains.delete(value); renderUsageTables(); syncFacetButton("u-provider-tables-filter", usageTableFilter.providers.size + usageTableFilter.chains.size > 0) } },
+      ],
+    })
+    void menu
+    },
+  })
+}
+
+function usageFilterEntries(kind) {
+  if (!usageTableContext) return []
+  // Only offer what the tables can actually show: a provider that appears as a
+  // row, or as the prefix of a model row. A configured provider with no traffic
+  // today has no row, so ticking it would empty all three tables. The list comes
+  // from the unfiltered rows, not from the current search, so ticking a box does
+  // not make the other boxes disappear.
+  const { providers, models, chains } = usageSearchRows("", {
+    ...usageTableContext.day,
+    chains: usageTableContext.chains,
+    chainStats: usageTableContext.chainStats,
+  })
+  if (kind === "chains") return chains.filter((row) => usageRowVisible(row.stat)).map((row) => ({ value: row.name, label: row.name }))
+  const names = new Set(providers.filter((row) => usageRowVisible(row.stat)).map((row) => row.name))
+  for (const row of models) if (usageRowVisible(row.stat)) names.add(row.name.split("/")[0])
+  return [...names].map((value) => ({ value, label: value }))
+}
+
+// Same rule the tables use: a row needs a recorded outcome or tokens, otherwise
+// the table drops it and the filter must not offer it.
+function usageRowVisible(stat = {}) {
+  const outcome = (Number(stat.ok) || 0) + (Number(stat.limits) || 0) + (Number(stat.errors) || 0)
+  const tokens = (Number(stat.tokensIn) || 0) + (Number(stat.tokensOut) || 0)
+  return outcome > 0 || tokens > 0
+}
+
+function usageCompactTable(obj, sortable = false) {
+  const entries = Object.entries(obj ?? {})
     // A row needs a recorded outcome to say anything. Requests without ok, limit
     // or err are attempts that never resolved (and old rows written before the
     // pass-through fix); they only add noise, so the table matches the chart.
@@ -256,7 +396,9 @@ function usageCompactTable(obj) {
       const tokens = (Number(stat.tokensIn) || 0) + (Number(stat.tokensOut) || 0)
       return outcome > 0 || tokens > 0
     })
-    .sort(([, a], [, b]) => (b.requests ?? 0) - (a.requests ?? 0))
+  const rows = sortable
+    ? usageTableSortRows(entries.map(([name, stat]) => ({ name, stat }))).map(({ name, stat }) => [name, stat])
+    : entries.sort(([, a], [, b]) => (b.requests ?? 0) - (a.requests ?? 0))
   if (!rows.length) return `<tr><td class="muted">данных пока нет</td></tr>`
   const cell = (name, stat) => {
     const requests = Number(stat.requests) || 0
@@ -275,7 +417,14 @@ function usageCompactTable(obj) {
       <td class="muted">${fmtTok(stat.tokensIn)}<span class="sep">/</span>${fmtTok(stat.tokensOut)}</td>
     </tr>`
   }
-  return `<tr><th>Имя</th><th>Запросы</th><th>Ток/с</th><th>Проблемность</th><th>Ток. вход<span class="sep">/</span>выход</th></tr>${rows.map(([name, stat]) => cell(name, stat)).join("")}`
+  const headings = [["Имя", "name"], ["Запросы", "requests"], ["Ток/с", "speed"], ["Проблемность", "problem"], ["Ток. вход<span class=\"sep\">/</span>выход", "tokensIn"]]
+  // The arrow appears only on the sorted column: a reserved slot cost more width
+  // than "Запросы" and "Ток. вход/выход" have, so their captions ellipsised.
+  const arrow = (key) => (usageTableSort.key === key ? `<span class="sort-arrow">${usageTableSort.dir < 0 ? "▾" : "▴"}</span>` : "")
+  const header = sortable
+    ? `<tr>${headings.map(([label, key]) => `<th data-usage-sort="${key}" aria-sort="${usageTableSort.key === key ? (usageTableSort.dir < 0 ? "descending" : "ascending") : "none"}">${label}${arrow(key)}</th>`).join("")}</tr>`
+    : `<tr>${headings.map(([label]) => `<th>${label}</th>`).join("")}</tr>`
+  return header + rows.map(([name, stat]) => cell(name, stat)).join("")
 }
 
 function usageTable(obj, cols) {
@@ -482,8 +631,9 @@ function renderUsageReport(report) {
   renderUsageCharts(u)
   renderUsageHourChart(u, report, today)
   renderUsageGroups()
-  $("u-providers").innerHTML = usageCompactTable(u.providers)
-  $("u-models").innerHTML = usageCompactTable(u.models)
+  usageTableContext = { day: u, chains: cfg.models ?? {}, chainStats: usageChainStats(cfg.models, u.models) }
+  bindUsageTableSearch()
+  renderUsageTables()
   $("u-sessions").innerHTML = usageSessionTable(u.sessions, report.sessionTitles)
   const imageEntries = Object.entries(u.images ?? {}).sort(([, a], [, b]) => (b.requests ?? 0) - (a.requests ?? 0))
   $("u-image-tiles").innerHTML = statTile("images", fmtNum(imageEntries.reduce((n, [, s]) => n + (s.requests ?? 0), 0)), "запросов") + statTile("output", fmtNum(u.imagesGenerated ?? 0), "сгенерировано") + statTile("ok", fmtNum(imageEntries.reduce((n, [, s]) => n + (s.ok ?? 0), 0)), "успешных") + statTile("errors", fmtNum(imageEntries.reduce((n, [, s]) => n + (s.errors ?? 0), 0)), "ошибок")

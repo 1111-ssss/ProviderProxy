@@ -317,6 +317,25 @@ test("applyTheme accepts every palette offered by the picker", () => {
   assert.equal(vm.runInContext('themeLabel("kanagawa")', ctx), "Kanagawa")
 })
 
+test("every picker theme has its own palette in the stylesheet", () => {
+  const tokens = readFileSync(new URL("css/tokens.css", FRONTEND), "utf8")
+  const core = readFileSync(new URL("js/core.js", FRONTEND), "utf8")
+  const ids = [...core.slice(core.indexOf("const THEMES = ["), core.indexOf("const THEME_IDS")).matchAll(/id: "([^"]+)"/g)].map((m) => m[1])
+  assert.ok(ids.length > 20, "the picker still lists the palettes")
+  for (const id of ids) {
+    // system is the media-query palette, every other id needs a preview block.
+    if (id === "system") continue
+    assert.match(tokens, new RegExp(`\\[data-theme-preview="${id}"\\]`), `${id} has no palette`)
+  }
+  // Light palettes must flip color-scheme or native controls stay dark.
+  for (const id of ["light", "rose-pine-dawn"]) assert.match(tokens, new RegExp(`\\[data-theme-preview="${id}"\\] \\{\\s*color-scheme: light;`), `${id} is light`)
+  // The new dark palettes ship with real tokens, not just a name.
+  for (const id of ["everforest", "palenight", "synthwave", "horizon", "zenburn", "vesper"]) {
+    const block = tokens.slice(tokens.indexOf(`[data-theme-preview="${id}"] {`))
+    assert.match(block.slice(0, block.indexOf("}")), /--accent: #/, `${id} has tokens`)
+  }
+})
+
 test("a manual model type overrides the image heuristic", () => {
   // isImageModel must respect the explicit flag from the model dialog.
   const source = scripts.slice(scripts.indexOf("const isImageModel = (provider, id) => {"), scripts.indexOf("const directModelIds ="))
@@ -1654,7 +1673,7 @@ test("the settings token field goes through the deferred save", () => {
 
 test("provider and model rows show tokens per second from their own stream time", () => {
   const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
-  const source = usage.slice(usage.indexOf("function usageCompactTable"), usage.indexOf("function usageTable"))
+  const source = usage.slice(usage.indexOf("function usageCompactTable"), usage.indexOf("function usageTable(obj"))
   const table = (obj) => {
     const sandbox = {
       esc: (s) => String(s ?? ""),
@@ -1678,6 +1697,98 @@ test("provider and model rows show tokens per second from their own stream time"
   assert.match(html, /500\.0\/с/, "speed is output tokens over that row's stream time")
   // A row that never streamed shows a dash rather than a misleading 0.0.
   assert.match(html, /<td class="muted">-<\/td>/)
+})
+
+test("usage provider tables search related providers, models and chains", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const source = usage.slice(usage.indexOf("function usageSearchRows"), usage.indexOf("let usageTableQuery"))
+  const sandbox = { Object, String }
+  vm.createContext(sandbox)
+  vm.runInContext(source, sandbox)
+  const result = vm.runInContext(`usageSearchRows("p2", {
+    providers: { p1: { requests: 2 }, p2: { requests: 1 } },
+    models: { "p1/m1": { requests: 2 }, "p2/m2": { requests: 1 } },
+    chains: { alpha: { upstreams: [{provider: "p1", model: "m1"}, {provider: "p2", model: "m2"}] }, beta: { upstreams: [{provider: "p1", model: "m1"}] } }
+  })`, sandbox)
+  assert.deepEqual(JSON.parse(JSON.stringify(result.providers.map((row) => row.name))), ["p1", "p2"])
+  assert.deepEqual(JSON.parse(JSON.stringify(result.models.map((row) => row.name))), ["p1/m1", "p2/m2"])
+  assert.deepEqual(JSON.parse(JSON.stringify(result.chains.map((row) => row.name))), ["alpha"])
+  const queryModel = vm.runInContext(`usageSearchRows("m2", { providers: { p2: {} }, models: { "p2/m2": {} }, chains: { alpha: { upstreams: [{provider: "p2", model: "m2"}] }, beta: { upstreams: [] } } })`, sandbox)
+  assert.deepEqual(JSON.parse(JSON.stringify(queryModel.chains.map((row) => row.name))), ["alpha"])
+})
+
+test("usage provider tables share one sort state and sort tokens by input only", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const source = usage.slice(usage.indexOf("let usageTableQuery"), usage.indexOf("function renderUsageTables"))
+  const sandbox = { Object }
+  vm.createContext(sandbox)
+  vm.runInContext(source, sandbox)
+  const names = (key, dir) => vm.runInContext(`
+    usageTableSort = { key: "${key}", dir: ${dir} }
+    usageTableSortRows([
+      { name: "a", stat: { requests: 5, tokensIn: 10, tokensOut: 900 } },
+      { name: "b", stat: { requests: 5, tokensIn: 50, tokensOut: 0 } },
+    ]).map((row) => row.name)`, sandbox)
+  assert.deepEqual(JSON.parse(JSON.stringify(names("tokensIn", -1))), ["b", "a"], "a huge output count must not lift the row")
+  assert.deepEqual(JSON.parse(JSON.stringify(names("tokensIn", 1))), ["a", "b"])
+  assert.deepEqual(JSON.parse(JSON.stringify(names("name", 1))), ["a", "b"])
+})
+
+test("the provider-chain filter offers only names the tables can show", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const source = usage.slice(usage.indexOf("function usageSearchRows"), usage.indexOf("function usageCompactTable"))
+  const sandbox = { Object }
+  vm.createContext(sandbox)
+  vm.runInContext(source, sandbox)
+  const result = vm.runInContext(`
+    usageTableContext = {
+      day: {
+        providers: { live: { requests: 1, ok: 1 }, idle: {} },
+        models: { "live/m1": { requests: 1, ok: 1 }, "idle/m2": {} },
+      },
+      chains: {
+        used: { upstreams: [{ provider: "live", model: "m1" }] },
+        unused: { upstreams: [] },
+      },
+      chainStats: { used: { requests: 1, ok: 1 }, unused: {} },
+    };
+    ({
+      providers: usageFilterEntries("providers").map((entry) => entry.value),
+      chains: usageFilterEntries("chains").map((entry) => entry.value),
+    })`, sandbox)
+  assert.deepEqual(JSON.parse(JSON.stringify(result.providers)), ["live"])
+  assert.deepEqual(JSON.parse(JSON.stringify(result.chains)), ["used"])
+})
+
+test("provider tables carry the shared search and filter controls", () => {
+  assert.match(indexHtml, /id="u-provider-tables-search"/)
+  assert.match(indexHtml, /id="u-provider-tables-filter"/)
+  assert.match(indexHtml, /id="u-provider-tables-clear"/)
+  assert.match(indexHtml, /id="u-chains"/)
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  assert.match(usage, /usageTableSort/)
+  assert.match(usage, /data-usage-sort=/)
+})
+
+test("usage chains aggregate their upstream model statistics", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const source = usage.slice(usage.indexOf("function usageChainStats"), usage.indexOf("let usageTableQuery"))
+  const sandbox = { Object }
+  vm.createContext(sandbox)
+  vm.runInContext(source, sandbox)
+  const result = vm.runInContext(`usageChainStats({
+    main: { upstreams: [{provider: "p1", model: "m1"}, {provider: "p2", model: "m2"}] },
+    empty: { upstreams: [] }
+  }, {
+    "p1/m1": { requests: 2, ok: 2, tokensIn: 10, tokensOut: 30, streamMs: 1000 },
+    "p2/m2": { requests: 1, errors: 1, tokensIn: 5, tokensOut: 0, streamMs: 0 }
+  })`, sandbox)
+  assert.deepEqual(JSON.parse(JSON.stringify(result.main)), {
+    requests: 3, ok: 2, limits: 0, errors: 1, tokensIn: 15, tokensOut: 30, streamMs: 1000,
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(result.empty)), {
+    requests: 0, ok: 0, limits: 0, errors: 0, tokensIn: 0, tokensOut: 0, streamMs: 0,
+  })
 })
 
 test("the images panel has two separate last-model cards and no history table", () => {
@@ -1734,11 +1845,14 @@ test("settings split into General, Miscellaneous and folded Advanced", () => {
   const look = indexHtml.slice(indexHtml.indexOf("<h3>Внешний вид и запуск</h3>"), indexHtml.indexOf("<h3>Прочее</h3>"))
   assert.doesNotMatch(look, /s-shortcut-wrap/)
   assert.doesNotMatch(look, /s-uptime-refresh|s-uptime-chain-average/, "uptime moved out of appearance")
-  // Advanced: folded, holds fault protection, the uptime pair and import/export.
+  // Uptime is its own card right after «Прочее», not buried in the fold.
+  assert.match(misc, /<h3>Аптайм<\/h3>/)
+  assert.match(misc, /s-uptime-refresh/)
+  assert.match(misc, /s-uptime-chain-average/)
+  // Advanced: folded, holds fault protection and import/export.
   const advanced = indexHtml.slice(indexHtml.indexOf("<summary>Расширенные настройки</summary>"), indexHtml.indexOf("<!-- Диалог: токен доступа к прокси"))
   assert.match(advanced, /Защита от сбоев/)
-  assert.match(advanced, /s-uptime-refresh/)
-  assert.match(advanced, /s-uptime-chain-average/)
+  assert.doesNotMatch(advanced, /s-uptime-refresh|s-uptime-chain-average/, "uptime is not in the fold")
   assert.match(advanced, /config-export/)
   assert.match(advanced, /config-import/)
   const before = indexHtml.slice(indexHtml.indexOf('data-tab="settings"'), indexHtml.indexOf("<summary>Расширенные настройки</summary>"))
@@ -2024,8 +2138,8 @@ test("the all-sessions pager shares the action row and the tables no longer scro
   assert.doesNotMatch(scripts, /all-sessions-drawer-toggle/, "no handler is left for the removed drawer")
 
   // The statistics tables take the panel width; only the name column gives way.
-  assert.match(styles, /#u-providers, #u-models \{ width: 100%; table-layout: fixed; \}/)
-  assert.doesNotMatch(styles, /#u-providers, #u-models \{ display: block; overflow-x: auto; \}/)
+  assert.match(styles, /#u-providers, #u-chains, #u-models \{ width: 100%; table-layout: fixed; \}/)
+  assert.doesNotMatch(styles, /#u-providers, #u-chains, #u-models \{ display: block; overflow-x: auto; \}/)
 
   // Two tabs (chains/Models) now fill the row like three do in the logs.
   assert.match(styles, /\.log-filter-tabs \{ display: grid; grid-template-columns: repeat\(auto-fit, minmax\(0, 1fr\)\)/)

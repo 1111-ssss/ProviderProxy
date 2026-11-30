@@ -427,20 +427,31 @@
   /* The provider/model tables fill the panel: the name is the only flexible
      column, the rest get fixed widths. A long name is cut with an ellipsis and
      the full value stays in the shared hint. */
-  #u-providers, #u-models { width: 100%; table-layout: fixed; }
-  #u-providers th, #u-providers td, #u-models th, #u-models td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #u-providers, #u-chains, #u-models { width: 100%; table-layout: fixed; }
+  #u-providers th, #u-providers td, #u-chains th, #u-chains td, #u-models th, #u-models td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #u-providers th:nth-child(2), #u-providers td:nth-child(2),
+  #u-chains th:nth-child(2), #u-chains td:nth-child(2),
   #u-models th:nth-child(2), #u-models td:nth-child(2) { width: 92px; }
   #u-providers th:nth-child(3), #u-providers td:nth-child(3),
+  #u-chains th:nth-child(3), #u-chains td:nth-child(3),
   #u-models th:nth-child(3), #u-models td:nth-child(3) { width: 76px; }
   /* Wide enough for the "ПРОБЛЕМНОСТЬ" caption: at 108px the word spilled over
      the column edge, and a clipped caption is not an option (it is one word). */
   #u-providers th:nth-child(4), #u-providers td:nth-child(4),
+  #u-chains th:nth-child(4), #u-chains td:nth-child(4),
   #u-models th:nth-child(4), #u-models td:nth-child(4) { width: 142px; }
   #u-providers th:nth-child(5), #u-providers td:nth-child(5),
+  #u-chains th:nth-child(5), #u-chains td:nth-child(5),
   #u-models th:nth-child(5), #u-models td:nth-child(5) { width: 148px; }
   #u-providers th:not(:first-child), #u-providers td:not(:first-child),
+  #u-chains th:not(:first-child), #u-chains td:not(:first-child),
   #u-models th:not(:first-child), #u-models td:not(:first-child) { white-space: nowrap; }
+  #u-providers th[data-usage-sort], #u-chains th[data-usage-sort], #u-models th[data-usage-sort] { cursor: pointer; user-select: none; }
+  /* The caption shares the cell with the sort arrow; a narrower arrow keeps
+     "Ток. вход/выход" from ellipsising while that column is sorted. */
+  #u-providers .sort-arrow, #u-chains .sort-arrow, #u-models .sort-arrow { width: auto; margin-left: 3px; font-size: 9px; }
+  .usage-table-controls { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+  .usage-table-controls .search-field { flex: 1; min-width: 0; }
   /* Uptime tab: same group tabs as statistics, its own panel switch. */
   .uptime-panel { display: none; margin-top: 14px; }
   .uptime-panel.active { display: block; }
@@ -613,6 +624,9 @@
   .log-controls:has(> .search-field.is-sticky) { position: sticky; top: 0; z-index: 5; }
   .filter-bar:has(> .search-field.is-sticky),
   .log-controls:has(> .search-field.is-sticky) { padding: 6px 0 8px; background: var(--bg); }
+  /* The uptime tab sits on the translucent section surface, so the solid --bg
+     strip the sticky row paints reads as a stray band behind the buttons. */
+  .uptime-filter-bar:has(> .search-field.is-sticky) { background: transparent; }
   .search-field input { width: 100%; padding-right: 32px; }
   /* One centered glyph instead of a circle plus a separately rotated handle:
      the two pieces drifted apart and the circle sat above the field center. */

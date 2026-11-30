@@ -332,8 +332,19 @@
         </div>
         <div class="hour-chart" id="u-hour-chart"></div>
       </article>
+      <div class="usage-table-controls">
+        <label class="search-field">
+          <span class="sr-only">Поиск по провайдерам, моделям и цепочкам</span>
+          <input id="u-provider-tables-search" type="search" placeholder="Поиск по провайдерам, моделям, цепочкам и их связям" autocomplete="off">
+          <button id="u-provider-tables-filter" class="search-filter" type="button" aria-label="Фильтр провайдеров и цепочек" data-tip="Фильтр" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.5 8v5.5L10 21v-8Z"></path></svg></button>
+          <button id="u-provider-tables-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
+        </label>
+        <span class="filter-result" id="u-provider-tables-count"></span>
+      </div>
       <h3 style="margin-top:16px">Провайдеры</h3>
       <table id="u-providers"></table>
+      <h3 style="margin-top:16px">Цепочки</h3>
+      <table id="u-chains"></table>
       <h3 style="margin-top:16px">Модели</h3>
       <table id="u-models"></table>
     </div>
@@ -494,6 +505,22 @@
           </div>
         </div>
       </div>
+      <div class="settings-block">
+        <h3>Аптайм</h3>
+        <p>Фоновое обновление и аптайм цепочек.</p>
+        <div class="settings-grid">
+          <label for="s-uptime-refresh">
+            <span class="field-label">Обновлять аптайм, мин
+              <button type="button" class="field-help" data-hint="Раз в столько минут опрашивать провайдеров со скриптом аптайма, по очереди. 0 — не обновлять автоматически; вручную аптайм всё равно доступен." aria-label="Что значит «Обновлять аптайм»">?</button>
+            </span>
+            <span class="reset-input"><input id="s-uptime-refresh" type="number" min="0" max="1440" step="1" inputmode="numeric"><button type="button" class="field-reset" data-reset="s-uptime-refresh" aria-label="Сбросить период обновления аптайма" data-tip="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button></span>
+          </label>
+          <label class="setting-option" id="s-uptime-chain-average-wrap">
+            <input id="s-uptime-chain-average" type="checkbox">
+            <span>Аптайм цепочки по среднему<small>По умолчанию у цепочки берётся лучший аптайм её моделей: одна живая модель держит цепочку. Среднее показывает всю цепочку.</small></span>
+          </label>
+        </div>
+      </div>
       <details class="settings-block wide settings-advanced">
         <summary>Расширенные настройки</summary>
         <div class="settings-page-grid">
@@ -553,22 +580,6 @@
             </label>
           </div>
         </div>
-          <div class="settings-block">
-            <h3>Аптайм</h3>
-            <p>Фоновое обновление и аптайм цепочек.</p>
-            <div class="settings-grid">
-              <label for="s-uptime-refresh">
-                <span class="field-label">Обновлять аптайм, мин
-                  <button type="button" class="field-help" data-hint="Раз в столько минут опрашивать провайдеров со скриптом аптайма, по очереди. 0 — не обновлять автоматически; вручную аптайм всё равно доступен." aria-label="Что значит «Обновлять аптайм»">?</button>
-                </span>
-                <span class="reset-input"><input id="s-uptime-refresh" type="number" min="0" max="1440" step="1" inputmode="numeric"><button type="button" class="field-reset" data-reset="s-uptime-refresh" aria-label="Сбросить период обновления аптайма" data-tip="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button></span>
-              </label>
-              <label class="setting-option" id="s-uptime-chain-average-wrap">
-                <input id="s-uptime-chain-average" type="checkbox">
-                <span>Аптайм цепочки по среднему<small>По умолчанию у цепочки берётся лучший аптайм её моделей: одна живая модель держит цепочку. Среднее показывает всю цепочку.</small></span>
-              </label>
-            </div>
-          </div>
         <div class="settings-block wide">
           <h3>Импорт и экспорт конфигурации</h3>
           <p>JSON-файл для переноса настроек. Секреты входят в экспорт только если включён этот пункт.</p>
