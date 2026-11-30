@@ -244,6 +244,11 @@ pub(crate) struct AppState {
     /// Outcome of the last attempt per `provider|model`. A model that answered
     /// last time starts ahead of one that did not.
     pub(crate) last_outcome: Arc<Mutex<HashMap<String, bool>>>,
+    /// Consecutive rate limits per `provider|model`, with the moment of the
+    /// last one. A model that keeps answering 429 is out of quota, not having a
+    /// short burst, so its block grows; a success or an hour of quiet starts the
+    /// count over.
+    pub(crate) limit_streak: Arc<Mutex<HashMap<String, (u32, Instant)>>>,
     /// `provider/task_id` -> image key and creation time. Entries leave when a
     /// terminal poll arrives; the timestamp lets new tasks prune the ones whose
     /// tab was closed before that.

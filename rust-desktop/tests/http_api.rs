@@ -1684,10 +1684,10 @@ async fn an_unusable_model_gets_three_tries_inside_one_request() {
     assert_eq!(hits.load(Ordering::SeqCst), 3, "a blocked model is not retried");
 }
 
-/// Two rate limits from one provider in one request are the account, not the
-/// model: the whole provider is blocked, so another model of it is skipped too.
+/// Repeated limits park only the models that answered 429, not the provider:
+/// the third model of the same account is still tried and can still answer.
 #[tokio::test]
-async fn two_rate_limits_block_the_whole_provider() {
+async fn rate_limits_block_only_the_limited_models() {
     let hits = Arc::new(AtomicUsize::new(0));
     let counter = hits.clone();
     let limited = MockProvider::start(Router::new().route(
@@ -1720,15 +1720,17 @@ async fn two_rate_limits_block_the_whole_provider() {
         .send()
         .await
         .unwrap();
-    assert_eq!(hits.load(Ordering::SeqCst), 2, "the third model is skipped: the account is out");
+    assert_eq!(hits.load(Ordering::SeqCst), 3, "every model of the provider is tried");
     let usage = proxy.usage().await;
-    let blocked: Vec<&str> = usage["cooldowns"]
+    let mut blocked: Vec<&str> = usage["cooldowns"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|row| row["upstreamModel"].as_str())
         .collect();
-    assert!(blocked.contains(&"*"), "the provider itself is blocked: {usage}");
+    blocked.sort_unstable();
+    assert_eq!(blocked, ["one", "three", "two"], "each limited model rests on its own: {usage}");
+    assert_eq!(usage["providers"]["p"]["limits"], 3);
 }
 
 /// A 400 that names a rate limit is a limit, not a bad request: it must switch

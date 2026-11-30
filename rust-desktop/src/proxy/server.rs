@@ -149,6 +149,7 @@ pub fn start_server(
         uptime: Arc::new(Mutex::new(uptime)),
         uptime_bars: Arc::new(Mutex::new(HashMap::new())),
         last_outcome: Arc::new(Mutex::new(HashMap::new())),
+        limit_streak: Arc::new(Mutex::new(HashMap::new())),
         image_tasks: Arc::new(Mutex::new(HashMap::new())),
         // Streaming responses must not have a total request timeout: the
         // upstream may spend a long time producing the first token and then

@@ -180,10 +180,38 @@ fn cooldown_key(upstream: &Upstream) -> String {
     format!("{}|{}", upstream.name, upstream.model)
 }
 
-/// Key for the whole provider: one dead key or one exhausted account blocks
-/// every model of it, not just the one that happened to answer 429 first.
-fn provider_cooldown_key(upstream: &Upstream) -> String {
-    format!("{}|*", upstream.name)
+/// Every three consecutive limits raise the block one step: the first three use
+/// the configured `limitCooldownSec`, then twice, three times, and six times as
+/// the ceiling (5/10/15/30 min with the default 300). A model on a spent premium
+/// quota should leave the chain for a while instead of returning every five
+/// minutes forever.
+const LIMIT_STREAK_STEP: u32 = 3;
+const LIMIT_STREAK_FACTORS: [u64; 4] = [1, 2, 3, 6];
+/// Quiet for an hour means the quota may have refilled: the count starts over.
+const LIMIT_STREAK_MEMORY: Duration = Duration::from_secs(60 * 60);
+
+/// Grows the block for a repeated rate limit and returns the seconds to park.
+/// `base_sec` is the first-step cooldown from `failure_cooldown`.
+fn limit_block_sec(state: &AppState, key: &str, base_sec: u64) -> u64 {
+    let mut streaks = state.limit_streak.lock().unwrap();
+    let now = Instant::now();
+    let (count, last) = streaks.get(key).copied().unwrap_or((0, now));
+    let count = if now.saturating_duration_since(last) > LIMIT_STREAK_MEMORY {
+        0
+    } else {
+        count
+    };
+    let count = count.saturating_add(1);
+    streaks.insert(key.to_string(), (count, now));
+    let step = ((count.saturating_sub(1) / LIMIT_STREAK_STEP) as usize)
+        .min(LIMIT_STREAK_FACTORS.len() - 1);
+    base_sec.saturating_mul(LIMIT_STREAK_FACTORS[step]).max(1)
+}
+
+/// A 200 clears the streak: the quota came back, so the next limit is a burst
+/// again, not a continuation of the spent one.
+fn clear_limit_streak(state: &AppState, key: &str) {
+    state.limit_streak.lock().unwrap().remove(key);
 }
 
 fn block_until(state: &AppState, key: &str, seconds: u64) {
@@ -284,28 +312,32 @@ fn nearest_cooldown_wait(
     chain
         .iter()
         .filter_map(|upstream| {
-            // The provider-wide block counts too: without it a limited account
-            // looked free and the retry loop polled every two seconds.
-            let until = cooldowns
-                .get(&cooldown_key(upstream))
-                .into_iter()
-                .chain(cooldowns.get(&provider_cooldown_key(upstream)))
-                .max()?;
+            let until = cooldowns.get(&cooldown_key(upstream))?;
             Some(until.saturating_duration_since(now))
         })
         .filter(|remaining| !remaining.is_zero())
         .min()
 }
 
-/// Frees every chain link: called when the whole chain is parked for longer
-/// than the short block, so a client is never left waiting out a 30-minute
-/// cooldown with no chance of an answer.
-fn release_chain(state: &AppState, chain: &[Upstream]) {
+/// Frees the chain links parked for longer than the short block, so a client is
+/// never left waiting out a 30-minute error cooldown with no chance of an
+/// answer. Quota blocks are kept: a model with a spent limit is meant to rest,
+/// and retrying it every 30 seconds is exactly what this cap used to cause.
+/// Returns how many links it actually freed.
+fn release_chain(state: &AppState, chain: &[Upstream]) -> usize {
     let mut cooldowns = state.cooldowns.lock().unwrap();
+    let streaks = state.limit_streak.lock().unwrap();
+    let mut freed = 0;
     for upstream in chain {
-        cooldowns.remove(&cooldown_key(upstream));
-        cooldowns.remove(&provider_cooldown_key(upstream));
+        let key = cooldown_key(upstream);
+        if streaks.contains_key(&key) {
+            continue;
+        }
+        if cooldowns.remove(&key).is_some() {
+            freed += 1;
+        }
     }
+    freed
 }
 
 #[cfg(test)]
@@ -360,15 +392,13 @@ mod cooldown_tests {
     }
 
     #[test]
-    fn retry_wait_sees_a_provider_wide_block() {
+    fn retry_wait_ignores_a_model_without_its_own_block() {
+        // A provider-wide block key no longer exists: one model's limit must not
+        // hide the other models of the same provider from the retry loop.
         let now = Instant::now();
         let chain = [upstream("p", "m"), upstream("q", "m")];
         let cooldowns = HashMap::from([("p|*".into(), now + Duration::from_secs(90))]);
-        assert_eq!(
-            nearest_cooldown_wait(&chain, &cooldowns, now),
-            Some(Duration::from_secs(90)),
-            "a limited account must be waited out, not polled"
-        );
+        assert_eq!(nearest_cooldown_wait(&chain, &cooldowns, now), None);
     }
 
     #[test]
@@ -423,11 +453,53 @@ mod cooldown_tests {
             "p|m".into(),
             Instant::now() + Duration::from_secs(600),
         );
-        release_chain(&state, &chain);
-        assert!(
-            state.cooldowns.lock().unwrap().is_empty(),
-            "a parked chain must be freed, not waited out"
+        let freed = release_chain(&state, &chain);
+        assert_eq!(freed, 1, "a parked chain must be freed, not waited out");
+        assert!(state.cooldowns.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_spent_quota_block_survives_the_release() {
+        // Three consecutive limits put the model into the escalated rest: the
+        // 30-second cap must not wake it up to hit the same 429 again.
+        let state = config(json!({"singleCooldownSec": 30}));
+        let chain = [upstream("p", "m")];
+        let key = "p|m";
+        for _ in 0..7 {
+            limit_block_sec(&state, key, 300);
+        }
+        state.cooldowns.lock().unwrap().insert(
+            key.to_string(),
+            Instant::now() + Duration::from_secs(600),
         );
+        let freed = release_chain(&state, &chain);
+        assert_eq!(freed, 0, "a quota rest is not released with the error blocks");
+        assert!(
+            state.cooldowns.lock().unwrap().contains_key(key),
+            "the model must serve its full escalated block"
+        );
+        // A success clears the streak, and with it the protection: the next cap
+        // release frees the model again.
+        clear_limit_streak(&state, key);
+        assert_eq!(release_chain(&state, &chain), 1);
+    }
+
+    #[tokio::test]
+    async fn limit_block_escalates_every_three_limits() {
+        let state = config(json!({"limitCooldownSec": 300}));
+        // 300 s is the base: ×1 for the first three, then ×2 ×3 ×6.
+        let mut last = 0;
+        for (n, expected) in [300, 300, 300, 600, 600, 600, 900, 900, 900, 1800, 1800].iter().enumerate() {
+            let seconds = limit_block_sec(&state, "p|m", 300);
+            assert_eq!(seconds, *expected, "limit #{}", n + 1);
+            last = seconds;
+        }
+        assert_eq!(last, 1800, "the ceiling is six times the base");
+        // A different model escalates on its own.
+        assert_eq!(limit_block_sec(&state, "p|other", 300), 300);
+        // A success resets the escalation.
+        clear_limit_streak(&state, "p|m");
+        assert_eq!(limit_block_sec(&state, "p|m", 300), 300);
     }
 }
 
@@ -714,9 +786,6 @@ async fn run_chain(
     // A chain of one has nowhere to fail over to, so its blocks are short: a
     // long limit would leave the only model unusable for hours.
     let single = chain.len() <= 1;
-    // How many times a provider answered a rate limit in this request. The
-    // second one means the account, not the model, is out of quota.
-    let mut limit_hits: HashMap<String, u32> = HashMap::new();
     // How many quiet retries an unusable model got in this request. Three in a
     // row with nothing usable and it is blocked like any other dead model.
     const UNUSABLE_ATTEMPTS: u32 = 3;
@@ -739,15 +808,12 @@ async fn run_chain(
         while let Some(item) = queue.pop_front() {
             let upstream = &item;
             let key = cooldown_key(upstream);
-            let provider_key = provider_cooldown_key(upstream);
             let blocked = state
                 .cooldowns
                 .lock()
                 .unwrap()
-                .iter()
-                .any(|(name, until)| {
-                    *until > Instant::now() && (*name == key || *name == provider_key)
-                });
+                .get(&key)
+                .is_some_and(|until| *until > Instant::now());
             if blocked {
                 continue;
             }
@@ -783,24 +849,18 @@ async fn run_chain(
                 let text = response.text().await.unwrap_or_default();
                 let lowered = text.to_ascii_lowercase();
                 if lowered.contains("ratelimit") || lowered.contains("rate limit") {
-                    let seconds = failure_cooldown(&state, FailureKind::Limited, None, single);
+                    let base = failure_cooldown(&state, FailureKind::Limited, None, single);
+                    let seconds = limit_block_sec(&state, &key, base);
                     record_failure(&state, upstream, &session, FailureKind::Limited);
-                    // The second limit from one provider in this request is the
-                    // account: block every model of it, not just this one.
-                    let hits = limit_hits.entry(upstream.name.clone()).or_default();
-                    *hits += 1;
-                    if *hits >= 2 {
-                        block_until(&state, &provider_cooldown_key(upstream), seconds);
-                    }
                     block_until(&state, &key, seconds);
-                    last_error = format!("{}: HTTP 400 (лимит)", upstream.name);
                     push_chat_log(
                         &state,
                         session.as_deref(),
                         format!(
-                            "{exposed} → {}: {} — HTTP 400 (лимит), заблокирован{}",
+                            "{exposed} → {}: {} — HTTP 400 (лимит), заблокирован на {} мин{}",
                             attempt_log_kind(&chain, upstream),
                             model_label(&exposed, &upstream.name, &upstream.model),
+                            seconds / 60,
                             failover_note(&chain, upstream)
                         ),
                     );
@@ -868,25 +928,23 @@ async fn run_chain(
                     .get("retry-after")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok());
-                let seconds = failure_cooldown(&state, FailureKind::Limited, retry_after, single);
+                let base = failure_cooldown(&state, FailureKind::Limited, retry_after, single);
+                // Repeated limits from the same model mean a spent quota, so the
+                // block grows (×1 ×2 ×3 ×6). Only this model rests: the other
+                // models of the provider stay usable.
+                let seconds = limit_block_sec(&state, &key, base);
                 record_failure(&state, upstream, &session, FailureKind::Limited);
-                // The second limit from one provider in this request is the
-                // account: block every model of it, not just this one.
-                let hits = limit_hits.entry(upstream.name.clone()).or_default();
-                *hits += 1;
-                if *hits >= 2 {
-                    block_until(&state, &provider_cooldown_key(upstream), seconds);
-                }
                 block_until(&state, &key, seconds);
                 last_error = format!("{}: HTTP {status}", upstream.name);
                 push_chat_log(
                     &state,
                     session.as_deref(),
                     format!(
-                        "{exposed} → {}: {} — HTTP {}, заблокирован{}",
+                        "{exposed} → {}: {} — HTTP {}, заблокирован на {} мин{}",
                         attempt_log_kind(&chain, upstream),
                         model_label(&exposed, &upstream.name, &upstream.model),
                         status.as_u16(),
+                        seconds / 60,
                         failover_note(&chain, upstream)
                     ),
                 );
@@ -1011,6 +1069,9 @@ async fn run_chain(
                             .lock()
                             .unwrap()
                             .insert(key.clone(), true);
+                        // A real answer means the quota is back: the next limit
+                        // starts the escalation from the first step again.
+                        clear_limit_streak(&state, &key);
                         push_chat_log(
                             &state,
                             session.as_deref(),
@@ -1083,7 +1144,14 @@ async fn run_chain(
         let nearest = nearest_cooldown_wait(&chain, &state.cooldowns.lock().unwrap(), now);
         let wait = nearest.unwrap_or(Duration::from_secs(2));
         if wait > cap {
-            release_chain(&state, &chain);
+            let freed = release_chain(&state, &chain);
+            // Every remaining link rests on a spent quota, so waking up in 30 s
+            // would only hit the same limit. Hand the client the error instead of
+            // waiting an hour for a quota that may refill tomorrow.
+            if freed == 0 {
+                last_error = "все модели в цепочке исчерпали лимит".to_string();
+                break;
+            }
             push_chat_log(
                 &state,
                 session.as_deref(),

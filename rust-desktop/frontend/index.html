@@ -530,7 +530,7 @@
           <div class="settings-grid reset-grid">
             <label for="s-limit">
               <span class="field-label">Блокировка после лимита, сек
-                <button type="button" class="field-help" data-hint="Сколько не отправлять запросы к провайдеру после ответа 429 или исчерпания квоты." aria-label="Что значит «Блокировка после лимита»">?</button>
+                <button type="button" class="field-help" data-hint="Первый блок модели после ответа 429. Каждые три повтора подряд продлевают его (×2, ×3, ×6), успешный ответ сбрасывает счётчик." aria-label="Что значит «Блокировка после лимита»">?</button>
               </span>
               <span class="reset-input"><input id="s-limit" type="number" min="1" step="1" inputmode="numeric"><button type="button" class="field-reset" data-reset="s-limit" aria-label="Сбросить блокировку после лимита" data-tip="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button></span>
             </label>
