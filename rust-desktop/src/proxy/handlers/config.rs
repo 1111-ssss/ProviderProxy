@@ -1,7 +1,9 @@
 use super::*;
 
 pub(crate) async fn get_config(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) {
+    // The image-gen code may read the config: the skill needs it to pick an
+    // image model, and what comes back is the redacted view (no secrets).
+    if !image_authorized(&state, &headers) {
         return json_error(StatusCode::UNAUTHORIZED, "bad proxy token");
     }
     let mut exposed = public_config(&state.config.read().unwrap());

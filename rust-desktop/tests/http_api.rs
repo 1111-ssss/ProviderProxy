@@ -1906,3 +1906,150 @@ async fn a_gateway_error_is_retried_on_the_same_model_first() {
     assert_eq!(hits.load(Ordering::SeqCst), 3, "two 502s, then the answer, all on one model");
     assert_eq!(backup_hits.load(Ordering::SeqCst), 0, "a hiccup must not cost the backup a request");
 }
+
+/// A clean stream says the model sent its last packet; a provider that cuts the
+/// stream with a fake `[DONE]` (no finish_reason) says the tail was ignored.
+#[tokio::test]
+async fn logs_clean_and_fake_stream_endings_differently() {
+    let upstream = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<Value>| async move {
+            let cut = body["model"] == "cut";
+            let body = if cut {
+                // Fake done: content arrives, [DONE] comes, but no finish_reason.
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"половина\"}}]}\n\ndata: [DONE]\n\n"
+            } else {
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"готово\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            };
+            axum::response::Response::builder()
+                .header("content-type", "text/event-stream")
+                .body(axum::body::Body::from(body))
+                .unwrap()
+        }),
+    ))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "authToken": "test-token",
+        "providers": {"p": {"baseURL": upstream.base_url}},
+        "models": {
+            "clean": {"upstreams": [{"provider": "p", "model": "clean"}]},
+            "broken": {"upstreams": [{"provider": "p", "model": "cut"}]}
+        }
+    }))
+    .await;
+    let auth = HeaderMap::from_iter([(
+        "authorization".parse().unwrap(),
+        "Bearer test-token".parse().unwrap(),
+    )]);
+
+    // A fake done leaves the model marked unusable, so it is retried; the
+    // answer still arrives, and every ending is logged.
+    let response = proxy
+        .client
+        .post(proxy.url("/v1/chat/completions"))
+        .bearer_auth("test-token")
+        .json(&json!({"model": "clean", "stream": true, "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.text().await.unwrap().contains("готово"));
+    let cut = proxy
+        .client
+        .post(proxy.url("/v1/chat/completions"))
+        .bearer_auth("test-token")
+        .json(&json!({"model": "broken", "stream": true, "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(cut.status(), StatusCode::UNAUTHORIZED);
+
+    let logs: Value = proxy
+        .client
+        .get(proxy.url("/api/logs"))
+        .headers(auth)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let text = logs["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["line"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("модель отправила последний пакет, чат завершён"),
+        "a clean answer says the chat is done: {text}"
+    );
+    assert!(
+        text.contains("последний пакет проигнорирован"),
+        "a fake done is called out: {text}"
+    );
+}
+
+/// The image endpoints take the per-launch code from `<config dir>/image-gen`
+/// as a bearer token, so a skill can generate images without the real token.
+#[tokio::test]
+async fn image_endpoints_accept_the_per_launch_code() {
+    let proxy = TestProxy::start(json!({
+        "authToken": "test-token",
+        "providers": {"p": {"baseURL": "http://127.0.0.1:1/v1", "apiKey": "k"}},
+        "models": {}
+    }))
+    .await;
+    let code_path = proxy.directory.join("image-gen");
+    let code = fs::read_to_string(&code_path).expect("the start writes the code next to the config");
+    assert_eq!(code.trim().len(), 4, "a four-digit code: {code:?}");
+    assert!(code.trim().chars().all(|c| c.is_ascii_digit()), "{code:?}");
+
+    // No token, no code: refused.
+    let denied = proxy
+        .client
+        .get(proxy.url("/api/config"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+    // The code opens the redacted config the skill reads to pick a model,
+    // and never exposes the saved API key.
+    let config: Value = proxy
+        .client
+        .get(proxy.url("/api/config"))
+        .header("authorization", format!("Bearer {}", code.trim()))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(config["providers"]["p"]["apiKey"], "", "secrets stay hidden");
+    assert_eq!(config["providers"]["p"]["apiKeyConfigured"], true);
+
+    // Image generation itself gets past auth (the upstream is unreachable, so
+    // the status is a gateway error, not a 401).
+    let image = proxy
+        .client
+        .post(proxy.url("/api/image-tasks"))
+        .header("authorization", format!("Bearer {}", code.trim()))
+        .json(&json!({"provider": "p", "model": "m", "prompt": "x"}))
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(image.status(), StatusCode::UNAUTHORIZED, "the code is accepted");
+
+    // A wrong four-digit code is not a skeleton key.
+    let wrong = proxy
+        .client
+        .get(proxy.url("/api/config"))
+        .header("authorization", "Bearer 0000")
+        .send()
+        .await
+        .unwrap();
+    if code.trim() != "0000" {
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    }
+}

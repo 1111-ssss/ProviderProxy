@@ -31,6 +31,11 @@ struct SseNormalizer {
     choice_indexes: BTreeSet<usize>,
     last_meta: serde_json::Map<String, Value>,
     done_seen: bool,
+    /// Upstream sent `[DONE]` while a choice it had already opened still lacked
+    /// its `finish_reason`. Providers do that to signal "nothing more to send"
+    /// mid-thinking or after an aborted answer; the terminal chunk the proxy
+    /// synthesises afterwards must not hide it from the log.
+    fake_done: bool,
 }
 
 impl SseNormalizer {
@@ -97,6 +102,13 @@ impl SseNormalizer {
         Some(format!("{}data: [DONE]\n\n", terminal.unwrap_or_default()))
     }
 
+    /// `[DONE]` arrived before every opened choice finished: the model (or its
+    /// gateway) cut the session short. The opposite is a clean "last packet".
+    fn done_with_missing_finish(&self) -> bool {
+        self.fake_done || self.choice_indexes.is_empty()
+    }
+
+
     fn is_incomplete(&self) -> bool {
         self.choice_indexes.is_empty()
             || self
@@ -119,6 +131,8 @@ impl SseNormalizer {
             return Ok(None);
         }
         if payload == "[DONE]" {
+            // Checked before `terminal_event` fills the missing reasons in.
+            self.fake_done = !self.choice_indexes.is_empty() && self.is_incomplete();
             self.done_seen = true;
             return Ok(Some(format!(
                 "{}data: [DONE]\n\n",
@@ -728,6 +742,32 @@ pub(super) async fn stream_upstream_response(
                 emit!(final_event, false);
             }
         } else if is_sse {
+            // The upstream did send `[DONE]`, but a choice never got its
+            // finish_reason: the provider cut its own stream short (fake done
+            // markers while still thinking, an aborted answer). The tail the
+            // model never finished cannot be repaired here — it is dropped,
+            // and the log says the last packet was ignored.
+            if normalizer.done_with_missing_finish() {
+                push_chat_log(
+                    &state,
+                    session.as_deref(),
+                    format!(
+                        "{exposed} → инфо: {} — последний пакет проигнорирован: провайдер завершил сессию некорректно (нет finish_reason)",
+                        model_label(&exposed, &provider, &upstream_model)
+                    ),
+                );
+            } else {
+                // A clean answer: the model itself closed the chat. A separate
+                // info line, so the "ответ" outcome stays one line per turn.
+                push_chat_log(
+                    &state,
+                    session.as_deref(),
+                    format!(
+                        "{exposed} → инфо: {} — модель отправила последний пакет, чат завершён",
+                        model_label(&exposed, &provider, &upstream_model)
+                    ),
+                );
+            }
             if let Some(final_event) = normalizer.finish_at_end() {
                 emit!(final_event, false);
             }
@@ -891,6 +931,42 @@ mod tests {
             .unwrap();
         assert!(normalizer.is_incomplete());
         assert!(!normalizer.done_seen);
+    }
+
+    /// A fake `[DONE]` (sent while the model is still thinking, or before a
+    /// choice finishes) must be reported as an unfinished answer, not as a
+    /// clean "last packet". A real one leaves every choice finished.
+    #[test]
+    fn separates_a_fake_done_from_a_finished_answer() {
+        let mut fake = SseNormalizer::default();
+        fake.normalize_event("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"пол\"}}]}\n\n")
+            .unwrap();
+        fake.normalize_event("data: [DONE]\n\n").unwrap();
+        assert!(fake.done_seen);
+        assert!(fake.done_with_missing_finish(), "no finish_reason was ever sent");
+
+        let mut clean = SseNormalizer::default();
+        clean
+            .normalize_event("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"готово\"}}]}\n\n")
+            .unwrap();
+        clean
+            .normalize_event("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+            .unwrap();
+        clean.normalize_event("data: [DONE]\n\n").unwrap();
+        assert!(clean.done_seen);
+        assert!(!clean.done_with_missing_finish(), "every choice finished");
+    }
+
+    /// A `[DONE]` with no choice at all is an empty/fake completion too: the
+    /// client receives no answer packet, so the proxy must call it ignored.
+    #[test]
+    fn an_empty_stream_done_is_not_a_clean_finish() {
+        let mut normalizer = SseNormalizer::default();
+        normalizer
+            .normalize_event("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1}}\n\n")
+            .unwrap();
+        normalizer.normalize_event("data: [DONE]\n\n").unwrap();
+        assert!(normalizer.done_with_missing_finish());
     }
 
     #[test]

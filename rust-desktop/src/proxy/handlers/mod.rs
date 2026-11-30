@@ -36,6 +36,7 @@ mod observe;
 mod uptime;
 
 pub(crate) use config::*;
+pub(crate) use images::{image_authorized, write_image_code};
 pub(crate) use images::*;
 pub(crate) use observe::*;
 pub(crate) use uptime::*;

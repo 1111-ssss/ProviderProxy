@@ -132,8 +132,10 @@ pub fn start_server(
     let (usage, usage_history, usage_day) = load_usage(&storage, &legacy_stats_path);
     let lifetime = load_lifetime(&storage);
     let uptime = load_uptime(&storage);
+    // Written into the state and read once more below for the image-gen code.
+    let config_path = Arc::new(config_path);
     let state = AppState {
-        config_path: Arc::new(config_path),
+        config_path: config_path.clone(),
         storage,
         config,
         chains,
@@ -163,6 +165,13 @@ pub fn start_server(
         &state,
         format!("Приложение запущено — provider_proxy Rust on http://127.0.0.1:{actual_port}/v1 — desktop GUI"),
     );
+    // The image endpoints take a per-launch code instead of the real token.
+    // Recreated on every start (and removed first, so a stale file never
+    // outlives its session); the image-generation skill reads it at runtime.
+    match handlers::write_image_code(&config_path) {
+        Ok(path) => push_log(&state, format!("image-gen: новый код доступа в {}", path.display())),
+        Err(err) => push_log(&state, format!("image-gen: не удалось записать код доступа: {err}")),
+    }
     let persistence_state = state.clone();
     std::thread::Builder::new()
         .name("provider-proxy-usage".into())

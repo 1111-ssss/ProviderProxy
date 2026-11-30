@@ -37,6 +37,54 @@ fn image_skill_path(state: &AppState) -> PathBuf {
     skills_dir(state).join("image-generation/SKILL.md")
 }
 
+/// Per-launch access code for the image endpoints: a random 4-digit number in
+/// `<config>/image-gen`, recreated every start. The skill reads it at request
+/// time, so a code a model memorised in an earlier session is already dead.
+pub(crate) fn image_code_path(config_path: &std::path::Path) -> PathBuf {
+    config_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("image-gen")
+}
+
+/// Write the new code before the server answers: a reader must never see the
+/// previous session's file. `PP_CONFIG_FILE` already selects the directory, so
+/// a test points it at a temp config and gets an isolated code file.
+pub(crate) fn write_image_code(config_path: &std::path::Path) -> Result<PathBuf, String> {
+    let path = image_code_path(config_path);
+    let _ = fs::remove_file(&path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let code = format!("{:04}", rand::random::<u16>() % 10000);
+    fs::write(&path, code).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).ok();
+    Ok(path)
+}
+
+/// The image endpoints accept either the proxy token or this session's
+/// image-gen code as the bearer. The code is four digits, so it only separates
+/// unrelated local processes (an agent sandbox from a browser tab); against a
+/// local attacker it offers nothing — same as the loopback-only server itself.
+pub(crate) fn image_authorized(state: &AppState, headers: &HeaderMap) -> bool {
+    if authorized(state, headers) {
+        return true;
+    }
+    let given = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or_default()
+        .trim();
+    if given.is_empty() {
+        return false;
+    }
+    std::fs::read_to_string(image_code_path(&state.config_path))
+        .map(|code| code.trim() == given)
+        .unwrap_or(false)
+}
+
 /// Minimal frontmatter reader: OpenCode only needs `name` and `description` as
 /// top-level keys, so a YAML dependency would be more than this list needs.
 pub(crate) fn skill_frontmatter(content: &str, folder: &str) -> (String, String) {
@@ -497,8 +545,8 @@ pub(crate) fn prune_image_tasks(
 
 pub(crate) async fn image_task_create(State(state): State<AppState>, request: Request) -> Response {
     let headers = request.headers().clone();
-    if !authorized(&state, &headers) {
-        return json_error(StatusCode::UNAUTHORIZED, "bad proxy token");
+    if !image_authorized(&state, &headers) {
+        return json_error(StatusCode::UNAUTHORIZED, "bad proxy or image-gen token");
     }
     const IMAGE_BODY_LIMIT: usize = 64 * 1024 * 1024;
     let declared_length = headers
@@ -871,8 +919,8 @@ pub(crate) async fn image_task_get(
     headers: HeaderMap,
     Path((provider_name, task_id)): Path<(String, String)>,
 ) -> Response {
-    if !authorized(&state, &headers) {
-        return json_error(StatusCode::UNAUTHORIZED, "bad proxy token");
+    if !image_authorized(&state, &headers) {
+        return json_error(StatusCode::UNAUTHORIZED, "bad proxy or image-gen token");
     }
     let (base_url, api_key, provider_headers) = {
         let config = state.config.read().unwrap();
