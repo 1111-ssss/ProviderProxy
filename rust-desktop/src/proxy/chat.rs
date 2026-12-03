@@ -340,6 +340,48 @@ fn release_chain(state: &AppState, chain: &[Upstream]) -> usize {
     freed
 }
 
+/// True while the exposed chain in the live config still has the same upstreams
+/// this run started with. A deleted alias or an edited upstream list must stop
+/// an in-flight retry loop, which otherwise holds its own clone for an hour.
+fn chain_still_configured(state: &AppState, exposed: &str, chain: &[Upstream]) -> bool {
+    let live = state.chains.read().unwrap();
+    let Some(current) = live.get(exposed) else {
+        return false;
+    };
+    current.len() == chain.len()
+        && current
+            .iter()
+            .zip(chain)
+            .all(|(a, b)| a.name == b.name && a.model == b.model && a.base_url == b.base_url)
+}
+
+/// `retryForever` as it is set right now, not when the request started.
+fn retry_forever_enabled(state: &AppState) -> bool {
+    state
+        .config
+        .read()
+        .unwrap()
+        .get("retryForever")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Sleeps, but wakes up early when the client hangs up: an abandoned stream
+/// must not keep retrying through the whole wait.
+async fn wait_or_client_gone(retry_stream: &RetryStream, wait: Duration) -> bool {
+    let step = Duration::from_millis(500);
+    let mut left = wait;
+    while !left.is_zero() {
+        let chunk = left.min(step);
+        tokio::time::sleep(chunk).await;
+        left = left.saturating_sub(chunk);
+        if retry_stream.client_gone() {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod cooldown_tests {
     use super::*;
@@ -755,7 +797,7 @@ async fn run_chain(
     chain: Vec<Upstream>,
     exposed: String,
     session: Option<String>,
-    retry_forever: bool,
+    mut retry_forever: bool,
     stream_requested: bool,
     retry_stream: RetryStream,
 ) -> Response {
@@ -794,6 +836,23 @@ async fn run_chain(
         if retry_stream.client_gone() {
             break;
         }
+        // The user may edit or delete the chain while it retries. The run holds
+        // a clone of the old chain, so without this check "убрал модель" never
+        // stopped the retries: the request kept hitting a model the provider
+        // no longer serves.
+        if !chain_still_configured(&state, &exposed, &chain) {
+            push_chat_log(
+                &state,
+                session.as_deref(),
+                format!("{exposed} → инфо: цепочка изменена или удалена, повтор прекращён"),
+            );
+            break;
+        }
+        // The retry switch may be turned off mid-run; honour it on the next
+        // round instead of holding the client for the rest of the hour.
+        if !retry_forever_enabled(&state) {
+            retry_forever = false;
+        }
         // Re-decided every round: the outcome of this very run and the external
         // uptime make a dead first link sink below a live second one.
         let order = {
@@ -805,6 +864,11 @@ async fn run_chain(
         // to the front for its next try instead of handing the turn to a model
         // the user ranked lower.
         let mut queue: std::collections::VecDeque<Upstream> = order.into_iter().collect();
+        // A round that only saw "the key is dead" or "the provider dropped the
+        // model" cannot heal by waiting: retrying it for an hour keeps the
+        // client's socket open and the log busy for nothing.
+        let mut round_attempted = false;
+        let mut round_permanent = true;
         while let Some(item) = queue.pop_front() {
             let upstream = &item;
             let key = cooldown_key(upstream);
@@ -818,11 +882,13 @@ async fn run_chain(
                 continue;
             }
             attempted = true;
+            round_attempted = true;
             let response = match send_attempt(&state, upstream, &body, &session, &exposed, &chain)
                 .await
             {
                 Ok(response) => response,
                 Err(err) => {
+                    round_permanent = false;
                     // Nothing was counted as ok yet: this attempt failed before
                     // headers, so only the error bucket moves.
                     record_failure(&state, upstream, &session, FailureKind::Transient);
@@ -849,6 +915,7 @@ async fn run_chain(
                 let text = response.text().await.unwrap_or_default();
                 let lowered = text.to_ascii_lowercase();
                 if lowered.contains("ratelimit") || lowered.contains("rate limit") {
+                    round_permanent = false;
                     let base = failure_cooldown(&state, FailureKind::Limited, None, single);
                     let seconds = limit_block_sec(&state, &key, base);
                     record_failure(&state, upstream, &session, FailureKind::Limited);
@@ -867,6 +934,7 @@ async fn run_chain(
                     continue;
                 }
                 if lowered.contains("unsupported") || lowered.contains("not support") {
+                    round_permanent = false;
                     record_failure(&state, upstream, &session, FailureKind::Passthrough);
                     last_error = format!("{}: HTTP 400, запрос не поддерживается", upstream.name);
                     push_chat_log(
@@ -904,6 +972,7 @@ async fn run_chain(
                     )
                         .into_response();
                 }
+                round_permanent = false;
                 last_error = format!("{}: HTTP 400 {text}", upstream.name);
                 push_chat_log(
                     &state,
@@ -923,6 +992,7 @@ async fn run_chain(
                 continue;
             }
             if status == StatusCode::TOO_MANY_REQUESTS {
+                round_permanent = false;
                 let retry_after = response
                     .headers()
                     .get("retry-after")
@@ -956,6 +1026,9 @@ async fn run_chain(
                 || matches!(status, StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED)
             {
                 let kind = FailureKind::from_status(status);
+                if !matches!(kind, FailureKind::Missing | FailureKind::Denied) {
+                    round_permanent = false;
+                }
                 let retry_after = response
                     .headers()
                     .get("retry-after")
@@ -990,6 +1063,7 @@ async fn run_chain(
             // Retry mode treats every non-2xx as a failed attempt, including
             // statuses that are not eligible for ordinary failover (401, 404).
             if retry_forever && !status.is_success() {
+                round_permanent = false;
                 record_failure(&state, upstream, &session, FailureKind::Passthrough);
                 last_error = format!("{}: HTTP {status}", upstream.name);
                 push_chat_log(
@@ -1085,6 +1159,7 @@ async fn run_chain(
                     return response;
                 }
                 Err(err) => {
+                    round_permanent = false;
                     // The 200 status already counted a provisional "ok"; the
                     // empty body moves it to errors through record_failure.
                     revert_provisional_ok(&state, upstream, &session);
@@ -1134,6 +1209,13 @@ async fn run_chain(
         if !retry_forever || chain.is_empty() || started.elapsed() > RETRY_WINDOW {
             break;
         }
+        // Every model in this round was a dead key or a model the provider no
+        // longer serves. Waiting will not fix either, so the client gets the
+        // error instead of an hour of retries behind an open socket.
+        if round_attempted && round_permanent {
+            last_error = format!("{last_error} — ошибка не изменится сама, повтор прекращён");
+            break;
+        }
         // Sleep until the nearest upstream leaves its cooldown instead of polling:
         // a 5-minute limit cooldown would otherwise log a retry every two seconds.
         // The wait is capped: sitting out a 30-minute block left the client with
@@ -1160,7 +1242,9 @@ async fn run_chain(
                     cap.as_secs()
                 ),
             );
-            tokio::time::sleep(cap).await;
+            if wait_or_client_gone(&retry_stream, cap).await {
+                break;
+            }
             continue;
         }
         let wait = wait.max(Duration::from_secs(1));
@@ -1172,7 +1256,9 @@ async fn run_chain(
                 wait.as_secs()
             ),
         );
-        tokio::time::sleep(wait).await;
+        if wait_or_client_gone(&retry_stream, wait).await {
+            break;
+        }
     } // end retry loop
     let mut usage = state.usage.lock().unwrap();
     usage.failed += 1;

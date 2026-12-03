@@ -1015,6 +1015,124 @@ async fn retry_mode_stops_a_non_stream_request_when_the_client_hangs_up() {
     );
 }
 
+/// A chain deleted or edited through the GUI must stop the retry loop that is
+/// already running: the request holds a clone of the old chain, so without this
+/// "убрал модель у провайдера" never stopped the retries.
+#[tokio::test]
+async fn retry_mode_stops_when_the_chain_is_removed_from_config() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let failing = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({"error": {"message": "boom"}})),
+                )
+            }
+        }),
+    ))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "retryForever": true,
+        "errorCooldownSec": 1,
+        "providers": {"p": {"baseURL": failing.base_url}},
+        "models": {"chain": {"upstreams": [{"provider": "p", "model": "m"}]}},
+        "opencodeConfig": "/dev/null"
+    }))
+    .await;
+    // No client timeout: a retry-mode request is meant to stay open.
+    let client = Client::builder().no_proxy().build().unwrap();
+    let request = tokio::spawn({
+        let url = proxy.url("/v1/chat/completions");
+        let client = client.clone();
+        async move {
+            let _ = client.post(url).json(&json!({"model": "chain", "messages": []})).send().await;
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(hits.load(Ordering::SeqCst) > 0, "the retry loop is running");
+
+    // What the settings dialog does: read the public config, drop the model, save.
+    let mut config: Value = proxy
+        .client
+        .get(proxy.url("/api/config"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    config["models"] = json!({});
+    let saved = proxy
+        .client
+        .put(proxy.url("/api/config"))
+        .json(&config)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let after_removal = hits.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        after_removal,
+        hits.load(Ordering::SeqCst),
+        "a removed chain must stop the running retries"
+    );
+    request.abort();
+}
+
+/// A dead key or a model the provider dropped cannot heal by waiting. Retry
+/// mode used to hold such a request open for the whole hour; it must hand the
+/// error back instead.
+#[tokio::test]
+async fn retry_mode_gives_up_on_a_dead_account() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let dead = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::PAYMENT_REQUIRED, Json(json!({"error": {"message": "no funds"}})))
+            }
+        }),
+    ))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "retryForever": true,
+        "errorCooldownSec": 1,
+        "providers": {"p": {"baseURL": dead.base_url}},
+        "models": {"chain": {"upstreams": [
+            {"provider": "p", "model": "one"},
+            {"provider": "p", "model": "two"}
+        ]}},
+        "opencodeConfig": "/dev/null"
+    }))
+    .await;
+    let started = std::time::Instant::now();
+    let response = proxy
+        .client
+        .post(proxy.url("/v1/chat/completions"))
+        .json(&json!({"model": "chain", "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "a dead account must not be retried: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "each model is tried once");
+}
+
 /// A client that hangs up must not leave the proxy retrying in the background,
 /// including the streaming retry path, where the work runs in its own task and
 /// dropping the response body does not cancel it by itself.
@@ -1983,8 +2101,8 @@ async fn logs_clean_and_fake_stream_endings_differently() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        text.contains("модель отправила последний пакет, чат завершён"),
-        "a clean answer says the chat is done: {text}"
+        !text.contains("модель отправила последний пакет"),
+        "a clean answer needs no extra info line: {text}"
     );
     assert!(
         text.contains("последний пакет проигнорирован"),

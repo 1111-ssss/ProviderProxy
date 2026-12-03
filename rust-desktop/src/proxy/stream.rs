@@ -746,24 +746,14 @@ pub(super) async fn stream_upstream_response(
             // finish_reason: the provider cut its own stream short (fake done
             // markers while still thinking, an aborted answer). The tail the
             // model never finished cannot be repaired here — it is dropped,
-            // and the log says the last packet was ignored.
+            // and the log says the last packet was ignored. A clean `[DONE]`
+            // needs no line of its own: "ответ" already reports the turn.
             if normalizer.done_with_missing_finish() {
                 push_chat_log(
                     &state,
                     session.as_deref(),
                     format!(
                         "{exposed} → инфо: {} — последний пакет проигнорирован: провайдер завершил сессию некорректно (нет finish_reason)",
-                        model_label(&exposed, &provider, &upstream_model)
-                    ),
-                );
-            } else {
-                // A clean answer: the model itself closed the chat. A separate
-                // info line, so the "ответ" outcome stays one line per turn.
-                push_chat_log(
-                    &state,
-                    session.as_deref(),
-                    format!(
-                        "{exposed} → инфо: {} — модель отправила последний пакет, чат завершён",
                         model_label(&exposed, &provider, &upstream_model)
                     ),
                 );
