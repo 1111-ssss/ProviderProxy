@@ -1627,6 +1627,70 @@ async fn stored_logs_page_back_through_the_day() {
     assert!(first["total"].as_u64().unwrap() <= 5000, "the day is capped");
 }
 
+/// Filtered GUI chatter must not end the day: the cursor is computed from the
+/// raw window, so a page that lost rows to the filter still points further back.
+#[tokio::test]
+async fn filtered_chatter_lines_do_not_end_paging() {
+    let proxy = TestProxy::start(json!({
+        "authToken": "test-token",
+        "providers": { "local": { "baseURL": "http://127.0.0.1:1/v1", "apiKey": "k" } },
+        "models": {}
+    }))
+    .await;
+    let auth = HeaderMap::from_iter([(
+        "authorization".parse().unwrap(),
+        "Bearer test-token".parse().unwrap(),
+    )]);
+    for _ in 0..3 {
+        let _ = proxy
+            .client
+            .get(proxy.url("/v1/models"))
+            .headers(auth.clone())
+            .send()
+            .await
+            .unwrap();
+    }
+    // Two legacy chatter lines are the newest records and get filtered out.
+    let connection = rusqlite::Connection::open(proxy.directory.join("config.db")).unwrap();
+    for _ in 0..2 {
+        connection
+            .execute(
+                "INSERT INTO logs(created_ms, line) VALUES(1, '[x] gui:tab {\"tab\":\"logs\"}')",
+                [],
+            )
+            .unwrap();
+    }
+    let first: Value = proxy
+        .client
+        .get(proxy.url("/api/logs?limit=2"))
+        .headers(auth.clone())
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["lines"].as_array().unwrap().len(), 0, "the filtered page is short");
+    let cursor = first["next"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("filtering must not hide the rest of the day: {first}"));
+
+    let older: Value = proxy
+        .client
+        .get(proxy.url(&format!("/api/logs?before={cursor}&limit=10")))
+        .headers(auth)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        !older["lines"].as_array().unwrap().is_empty(),
+        "the lines behind the filtered page are still reachable"
+    );
+}
+
 /// The GUI never sees the key: it gets back an empty `apiKey` plus
 /// `apiKeyConfigured`. Saving the dialog with that field untouched must keep the
 /// stored key, not wipe it.
