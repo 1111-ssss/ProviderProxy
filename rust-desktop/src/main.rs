@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
-    tray::TrayIconBuilder,
+    tray::{TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
     Emitter, Manager, Url, WebviewUrl, WebviewWindowBuilder,
 };
@@ -192,6 +192,15 @@ fn install_panic_log() {
     }));
 }
 
+/// Shows the main window and brings it to the front; shared by the tray menu
+/// and the tray double-click.
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 fn main() {
     install_panic_log();
     let config_path = platform::requested_config_path();
@@ -273,14 +282,16 @@ fn main() {
                 tray = tray.icon(icon);
             }
             tray.on_menu_event(|app, event| match event.id().as_ref() {
-                "show" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                }
+                "show" => show_main(app),
                 "exit" => app.exit(0),
                 _ => {}
+            })
+            // Double-clicking the tray icon opens the window. Only Windows
+            // reports DoubleClick; on Linux and macOS the click opens the menu.
+            .on_tray_icon_event(|tray, event| {
+                if matches!(event, TrayIconEvent::DoubleClick { .. }) {
+                    show_main(tray.app_handle());
+                }
             })
             .build(app)?;
 
