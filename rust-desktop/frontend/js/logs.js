@@ -256,7 +256,7 @@ async function loadOlderLogs() {
     // Same order as the first load: newest first.
     logLines = [...logLines, ...older.map((row) => row.line)]
     logIds = [...logIds, ...older.map((row) => row.id)]
-    logHasMore = older.length >= LOG_WINDOW
+    logHasMore = Boolean(j.next)
     logSessionTitles = { ...logSessionTitles, ...(j.sessionTitles ?? {}) }
   } catch {
     /* прокси недоступен — следующий опрос повторит */

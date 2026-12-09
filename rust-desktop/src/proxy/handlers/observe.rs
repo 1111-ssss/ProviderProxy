@@ -33,19 +33,18 @@ pub(crate) async fn get_logs(
     // `before` walks back through the stored day; without it the first page is
     // the newest records. The GUI never holds more than one page of lines.
     let limit = query.limit.unwrap_or(200);
-    let mut page: Vec<(i64, String)> = log_page(&state.storage, query.before, limit)
-        .into_iter()
-        // The GUI's own chatter would drown the real records.
-        .filter(|(_, line)| !line.contains("gui:"))
-        .collect();
-    // `next` is the cursor for the following page; absent when the day ends.
+    let page: Vec<(i64, String)> = log_page(&state.storage, query.before, limit);
+    // `next` must be based on the raw window so paging reaches the end even after
+    // filtering out legacy GUI chatter.
     let next = if page.len() == limit.clamp(1, 500) {
         page.last().map(|(id, _)| *id)
     } else {
         None
     };
     let lines: Vec<Value> = page
-        .drain(..)
+        .into_iter()
+        // Legacy GUI chatter from the old Node frontend; it is never useful now.
+        .filter(|(_, line)| !line.contains("gui:"))
         .map(|(id, line)| json!({ "id": id, "line": line }))
         .collect();
     // Titles travel with the lines so hovering an id can name the session and
