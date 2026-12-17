@@ -52,7 +52,7 @@ test("catalog includes unselected/manual/available/info chat models and excludes
       modelInfo: { cached: {}, "image-cached": { type: "image" }, "video-cached": { type: "video" } },
     },
   } })
-  assert.deepEqual(Array.from(vm.runInContext('checkModelIds("alpha")', sandbox)), ["cached", "picked", "served", "typed"])
+  assert.deepEqual(Array.from(vm.runInContext('checkModelIds("alpha")', sandbox)), ["picked", "cached", "served", "typed"])
 })
 
 test("auto-all connected count includes currently available effective models", () => {
@@ -64,14 +64,15 @@ test("auto-all connected count includes currently available effective models", (
   assert.match($("check-provider-options").innerHTML, /auto:1/)
 })
 
-test("select all and clear selection update the selected count", () => {
-  const { sandbox, $ } = harness({ providers: { alpha: { models: ["one", "two"] } } })
-  vm.runInContext("renderCheckPage()", sandbox)
-  $("check-model-select-all").onchange({ target: { checked: true } })
-  assert.equal($("check-selection-count").textContent, "Выбрано 2 · подключено 2")
+test("connected models come first and clear selection updates the count", () => {
+  const { sandbox, $ } = harness({ providers: { alpha: { models: ["zeta"], manualModels: ["one"] } } })
+  assert.deepEqual(Array.from(vm.runInContext('checkModelIds("alpha")', sandbox)), ["zeta", "one"])
+  vm.runInContext('renderCheckPage(); checkState.selected.add("alpha\\u0000one"); renderCheckPage()', sandbox)
+  assert.equal($("check-selection-count").textContent, "Выбрано 1 · подключено 1")
   assert.equal($("check-run").disabled, false)
+  assert.doesNotMatch($("check-model-list").innerHTML, /is-connected/)
   $("check-clear-selection").onclick()
-  assert.equal($("check-selection-count").textContent, "Выбрано 0 · подключено 2")
+  assert.equal($("check-selection-count").textContent, "Выбрано 0 · подключено 1")
   assert.equal($("check-run").disabled, true)
 })
 
@@ -84,7 +85,7 @@ test("providers without saved models remain selectable and refresh on choice", a
   $("check-provider-options").providers[0].onclick()
   await flush()
   assert.deepEqual(fetched, ["empty"])
-  assert.equal($("check-model-select-all").disabled, true)
+  assert.match($("check-model-list").innerHTML, /нет сохранённых чат-моделей/)
 })
 
 test("selection pruning removes deleted providers and models", () => {
@@ -96,12 +97,10 @@ test("selection pruning removes deleted providers and models", () => {
 test("submit posts provider/model pairs and locks model controls until response", async () => {
   let resolveStart
   const { sandbox, $, calls } = harness({ providers: { alpha: { models: ["one"] } }, api: async () => new Promise((resolve) => { resolveStart = resolve }) })
-  vm.runInContext("renderCheckPage()", sandbox)
-  $("check-model-select-all").onchange({ target: { checked: true } })
+  vm.runInContext('renderCheckPage(); checkState.selected.add("alpha\\u0000one"); renderCheckPage()', sandbox)
   const pending = $("check-run").onclick()
   await flush()
   assert.equal($("check-run").disabled, true)
-  assert.equal($("check-model-select-all").disabled, true)
   assert.match($("check-model-list").innerHTML, /data-check-model="one" checked disabled/)
   assert.deepEqual(JSON.parse(calls[0][1].body), { models: [{ provider: "alpha", model: "one" }] })
   resolveStart(response({ running: true, total: 1, completed: 0, results: [] }))
@@ -149,6 +148,23 @@ test("renders top three report candidates, partial state, unscorable, not-model,
   assert.match(html, /ответ не похож на языковую модель/)
   assert.match(html, /ошибка: timeout/)
   assert.doesNotMatch(html, /Hidden/)
+})
+
+test("each selected model gets its own progress bar even when another fails", () => {
+  const { sandbox, $ } = harness({ providers: {} })
+  vm.runInContext(`renderCheckRun({ running: false, total: 3, completed: 3, results: [
+    { provider: "p", model: "ok", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ analysis: { decision: "scored", prediction_name: "ModelX", probability: 0.9, results: [] } }] } },
+    { provider: "p", model: "bad", status: "error", error: "timeout" },
+    { provider: "p", model: "next", status: "cancelled", error: "Check cancelled" },
+  ] })`, sandbox)
+  const html = $("check-results").innerHTML
+  assert.match(html, /p \/ ok/)
+  assert.match(html, /ModelX/)
+  assert.match(html, /p \/ bad/)
+  assert.match(html, /ошибка: timeout/)
+  assert.match(html, /p \/ next/)
+  assert.match(html, /отменено/)
+  assert.equal((html.match(/class="check-result-bar"/g) ?? []).length, 3)
 })
 
 test("poll errors retry while the latest run is still running", async () => {

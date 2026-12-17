@@ -3,7 +3,8 @@ let checkState = { provider: null, providerFilter: "", modelFilter: "", selected
 function checkModelIds(provider) {
   const p = cfg.providers[provider]
   return [...new Set([...(p?.models ?? []), ...(p?.manualModels ?? []), ...Object.entries(p?.modelAvailability ?? {}).filter(([, state]) => state?.available === true).map(([id]) => id), ...Object.keys(p?.modelInfo ?? {})])]
-    .filter((id) => !isImageModel(provider, id) && !isVideoModel(provider, id)).sort()
+    .filter((id) => !isImageModel(provider, id) && !isVideoModel(provider, id))
+    .sort((a, b) => Number(checkConnected(provider, b)) - Number(checkConnected(provider, a)) || a.localeCompare(b))
 }
 function checkConnected(provider, model) {
   const p = cfg.providers[provider]
@@ -15,13 +16,6 @@ function renderCheckSelection() {
   const connected = Object.keys(cfg.providers ?? {}).reduce((count, provider) => count + checkModelIds(provider).filter((model) => checkConnected(provider, model)).length, 0)
   $("check-selection-count").textContent = `Выбрано ${checkState.selected.size} · подключено ${connected}`
   $("check-run").disabled = checkState.starting || Boolean(checkState.run?.running) || !checkState.selected.size
-}
-function selectCheckModels(provider, ids, selected) {
-  for (const model of ids) {
-    const key = checkKey(provider, model)
-    selected ? checkState.selected.add(key) : checkState.selected.delete(key)
-  }
-  renderCheckPage()
 }
 function renderCheckPage() {
   const providers = Object.keys(cfg.providers ?? {})
@@ -50,20 +44,16 @@ function renderCheckPage() {
   const ids = checkState.provider ? checkModelIds(checkState.provider) : []
   const filter = checkState.modelFilter.trim().toLowerCase()
   const models = filter ? ids.filter((id) => id.toLowerCase().includes(filter)) : ids
-  const allSelected = Boolean(models.length && models.every((model) => checkState.selected.has(checkKey(checkState.provider, model))))
-  $("check-model-select-all").checked = allSelected
-  $("check-model-select-all").disabled = checkState.starting || !models.length
   $("check-model-list").innerHTML = models.map((model) => {
     const selected = checkState.selected.has(checkKey(checkState.provider, model))
     const connected = checkConnected(checkState.provider, model)
-    return `<label class="check-model-row${connected ? " is-connected" : ""}"><input type="checkbox" data-check-model="${esc(model)}"${selected ? " checked" : ""}${checkState.starting ? " disabled" : ""}><span><code>${esc(model)}</code>${connected ? '<small>подключена</small>' : ""}</span></label>`
+    return `<label class="check-model-row"><input type="checkbox" data-check-model="${esc(model)}"${selected ? " checked" : ""}${checkState.starting ? " disabled" : ""}><span><code>${esc(model)}</code>${connected ? '<small>подключена</small>' : ""}</span></label>`
   }).join("") || emptyStateHtml(ids.length ? "ничего не найдено" : "у провайдера нет сохранённых чат-моделей")
   $("check-model-list").querySelectorAll("[data-check-model]").forEach((input) => {
     input.onchange = () => {
       const key = checkKey(checkState.provider, input.dataset.checkModel)
       input.checked ? checkState.selected.add(key) : checkState.selected.delete(key)
       renderCheckSelection()
-      $("check-model-select-all").checked = models.every((model) => checkState.selected.has(checkKey(checkState.provider, model)))
     }
   })
   renderCheckSelection()
@@ -113,8 +103,13 @@ function renderCheckRun(run = checkState.run) {
   $("check-progress-fill").style.width = `${percent}%`
   $("check-progress-label").textContent = `${run.completed} / ${run.total} · ${percent}%${run.running ? " · проверяю…" : " · завершено"}`
   $("check-results").innerHTML = (run.results ?? []).map((item) => {
-    const state = item.status === "running" ? "проверяется" : item.status === "queued" ? "в очереди" : item.error ? `ошибка: ${item.error}` : checkPredictionResult(item.result)
-    return `<div class="check-result-row ${item.status === "error" || item.error ? "is-error" : item.status === "done" ? "is-done" : ""}"><strong>${esc(item.provider)} / ${esc(item.model)}</strong><span>${esc(state)}</span></div>`
+    const failed = item.status === "error" || item.status === "cancelled" || Boolean(item.error)
+    const running = item.status === "running"
+    const queued = item.status === "queued"
+    const state = running ? "проверяется" : queued ? "в очереди" : failed ? (item.status === "cancelled" ? "отменено" : `ошибка: ${item.error ?? "неизвестная ошибка"}`) : checkPredictionResult(item.result)
+    const rowClass = failed ? "is-error" : item.status === "done" ? "is-done" : running ? "is-running" : "is-queued"
+    const rowPercent = failed || item.status === "done" ? 100 : 0
+    return `<div class="check-result-row ${rowClass}"><div class="check-result-head"><strong>${esc(item.provider)} / ${esc(item.model)}</strong><span>${esc(state)}</span></div><div class="check-result-bar" role="progressbar" aria-label="Прогресс ${esc(item.provider)} / ${esc(item.model)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${rowPercent}"><span style="width:${rowPercent}%"></span></div></div>`
   }).join("")
   if (run.running) {
     clearTimeout(checkState.pollTimer)
@@ -139,10 +134,6 @@ $("check-provider-filter").oninput = (event) => { checkState.providerFilter = ev
 $("check-provider-filter-clear").onclick = () => { checkState.providerFilter = ""; renderCheckPage(); $("check-provider-filter").focus() }
 $("check-model-filter").oninput = (event) => { checkState.modelFilter = event.target.value; renderCheckPage() }
 $("check-model-filter-clear").onclick = () => { checkState.modelFilter = ""; renderCheckPage(); $("check-model-filter").focus() }
-$("check-model-select-all").onchange = (event) => {
-  const ids = checkState.provider ? checkModelIds(checkState.provider).filter((id) => !checkState.modelFilter || id.toLowerCase().includes(checkState.modelFilter.trim().toLowerCase())) : []
-  selectCheckModels(checkState.provider, ids, event.target.checked)
-}
 $("check-clear-selection").onclick = () => { checkState.selected.clear(); renderCheckPage() }
 $("check-run").onclick = async () => {
   const models = [...checkState.selected].map((key) => {

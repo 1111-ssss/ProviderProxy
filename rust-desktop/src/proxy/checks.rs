@@ -182,10 +182,8 @@ fn runner_path() -> Result<PathBuf,String> {
     let name = if cfg!(windows) { "node.exe" } else { "node" };
     let bundled = exe.parent().unwrap_or(std::path::Path::new(".")).join("dubias-runtime").join(name);
     if bundled.exists() { return Ok(bundled); }
-    #[cfg(debug_assertions)]
-    { Ok(PathBuf::from("node")) }
-    #[cfg(not(debug_assertions))]
-    { Err("Bundled Dubias runtime is unavailable".into()) }
+    // Local release builds run from target/release without the packaged sidecars.
+    Ok(PathBuf::from(if cfg!(windows) { "node.exe" } else { "node" }))
 }
 async fn latest_dubias_script() -> Result<PathBuf, String> {
     if let Ok(path) = std::env::var("PP_DUBIAS_SCRIPT") { return Ok(path.into()); }
@@ -308,10 +306,9 @@ fn bundled_dubias_script() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|_| "Cannot locate application".to_string())?;
     let bundled = exe.parent().unwrap_or(Path::new(".")).join("dubias").join("node_modules").join("lmfpd").join("bin").join("fpd.js");
     if bundled.exists() { return Ok(bundled); }
-    #[cfg(debug_assertions)]
-    { Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/dubias/node_modules/lmfpd/bin/fpd.js")) }
-    #[cfg(not(debug_assertions))]
-    { Err("Bundled Dubias package is unavailable".into()) }
+    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/dubias/node_modules/lmfpd/bin/fpd.js");
+    if local.exists() { return Ok(local); }
+    Err("Bundled Dubias package is unavailable".into())
 }
 
 #[cfg(test)]
