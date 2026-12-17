@@ -113,7 +113,7 @@ test("submit posts provider/model pairs and locks model controls until response"
   assert.equal($("check-run").disabled, false)
 })
 
-test("cancels one running model and keeps polling the rest", async () => {
+test("cancelling a model drops it from the results and the selection", async () => {
   const final = { running: true, total: 2, completed: 1, results: [
     { provider: "alpha", model: "m", status: "cancelled", error: "Check cancelled" },
     { provider: "alpha", model: "other", status: "running" },
@@ -121,12 +121,15 @@ test("cancels one running model and keeps polling the rest", async () => {
   const { sandbox, $, calls } = harness({ providers: {}, api: async (url, options) => options?.method === "POST"
     ? response(final)
     : response(final) })
-  vm.runInContext('renderCheckRun({ running: true, total: 2, completed: 0, results: [{ provider: "alpha", model: "m", status: "running" }, { provider: "alpha", model: "other", status: "queued" }] })', sandbox)
+  vm.runInContext('checkState.selected.add("alpha\\u0000m"); renderCheckRun({ running: true, total: 2, completed: 0, results: [{ provider: "alpha", model: "m", status: "running" }, { provider: "alpha", model: "other", status: "queued" }] })', sandbox)
   await sandbox.cancelCheckItem("alpha", "m")
   assert.equal(calls[0][0], "/api/checks/cancel")
   assert.deepEqual(JSON.parse(calls[0][1].body), { provider: "alpha", model: "m" })
-  assert.match($("check-results").innerHTML, /отменено/)
-  assert.match($("check-results").innerHTML, /data-check-cancel-model="other"/)
+  const html = $("check-results").innerHTML
+  assert.doesNotMatch(html, /alpha \/ m</)
+  assert.doesNotMatch(html, /отменено/)
+  assert.match(html, /data-check-cancel-model="other"/)
+  assert.equal($("check-selection-count").textContent, "Выбрано 0")
   assert.equal(typeof sandbox.pendingPoll, "function")
 })
 
@@ -154,8 +157,8 @@ test("renders top three report candidates, partial state, unscorable, not-model,
   assert.match(html, /ответ не похож на языковую модель/)
   assert.match(html, /timeout/)
   assert.match(html, /не посчитано/)
-  assert.match(html, /is-warning/)
-  assert.doesNotMatch(html, /is-done/)
+  assert.match(html, /is-neutral/)
+  assert.doesNotMatch(html, /is-warning|is-done|is-filled/)
   assert.doesNotMatch(html, /Hidden/)
 })
 
@@ -173,6 +176,8 @@ test("an empty reply is not an answer: one reason line and no percent", () => {
   vm.runInContext(`renderCheckRun({ running: false, total: 1, completed: 1, results: [{ provider: "p", model: "m", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ error: "Модель ответила пусто", samples: [{ error: "Модель ответила пусто" }, { error: "Модель ответила пусто" }] }] } }] })`, sandbox)
   const html = $("check-results").innerHTML
   assert.match(html, /не посчитано/)
+  assert.match(html, /is-neutral/)
+  assert.doesNotMatch(html, /is-warning|is-filled/)
   assert.equal((html.match(/class="check-card-error"/g) ?? []).length, 1)
   assert.doesNotMatch(html, /<div class="check-card-line"/)
 })
@@ -188,32 +193,43 @@ test("each result line is a card row with a hover hint listing all three candida
   assert.doesNotMatch(html, /ModelX · 99\.8% · ещё:/)
 })
 
-test("each selected model gets its own progress bar even when another fails", () => {
+test("each model gets a three-step bar, and cancelled models disappear", () => {
   const { sandbox, $ } = harness({ providers: {} })
   vm.runInContext(`renderCheckRun({ running: false, total: 3, completed: 3, results: [
-    { provider: "p", model: "ok", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ analysis: { decision: "scored", prediction_name: "ModelX", probability: 0.9, results: [] } }] } },
+    { provider: "p", model: "ok", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ analysis: { decision: "scored", prediction_name: "ModelX", probability: 0.9, results: [] }, samples: [{ state: "complete" }, { state: "truncated" }, { state: "failed" }] }] } },
     { provider: "p", model: "bad", status: "error", error: "timeout" },
     { provider: "p", model: "next", status: "cancelled", error: "Check cancelled" },
   ] })`, sandbox)
   const html = $("check-results").innerHTML
   assert.match(html, /p \/ ok/)
-  assert.match(html, /ModelX/)
+  assert.match(html, /aria-valuenow="2"/)
+  assert.equal((html.match(/<span class="is-filled"><\/span>/g) ?? []).length, 2)
   assert.match(html, /p \/ bad/)
   assert.match(html, /timeout/)
-  assert.match(html, /p \/ next/)
-  assert.match(html, /Проверка отменена/)
-  assert.equal((html.match(/class="check-result-bar"/g) ?? []).length, 3)
+  assert.doesNotMatch(html, /p \/ next|Проверка отменена/)
+  assert.equal((html.match(/class="check-result-bar"/g) ?? []).length, 2)
+  assert.equal($("check-progress-label").textContent, "2 / 2 · 100% · завершено")
 })
 
-test("a running card shows Dubias progress inside the bar", () => {
+test("a running card fills one step per accepted answer and shows no bar text", () => {
   const { sandbox, $ } = harness({ providers: {} })
   vm.runInContext(`renderCheckRun({ running: true, total: 2, completed: 0, results: [
-    { provider: "p", model: "m", status: "running", detail: "[1/3] Sample 1: collecting numbers (2/6)" },
+    { provider: "p", model: "m", status: "running", progress: 1 },
     { provider: "p", model: "q", status: "queued" },
   ] })`, sandbox)
   const html = $("check-results").innerHTML
-  assert.match(html, /check-result-bar has-label/)
-  assert.match(html, /check-result-bar-label[^>]*>\[1\/3\] Sample 1: collecting numbers \(2\/6\)/)
+  assert.match(html, /aria-valuenow="1"/)
+  assert.equal((html.match(/<span class="is-filled"><\/span>/g) ?? []).length, 1)
+  assert.doesNotMatch(html, /Sample|has-label|check-result-bar-label/)
+})
+
+test("the recheck button starts the last run again", () => {
+  const { sandbox, $, calls } = harness({ providers: {}, api: async () => response({ running: true, total: 2, completed: 0, results: [{ provider: "p", model: "a", status: "queued" }, { provider: "p", model: "b", status: "queued" }] }) })
+  vm.runInContext('renderCheckRun({ running: false, total: 2, completed: 2, results: [{ provider: "p", model: "a", status: "done", result: null }, { provider: "p", model: "b", status: "done", result: null }] })', sandbox)
+  assert.equal($("check-recheck").hidden, false)
+  $("check-recheck").onclick()
+  assert.equal(calls[0][0], "/api/checks")
+  assert.deepEqual(JSON.parse(calls[0][1].body), { models: [{ provider: "p", model: "a" }, { provider: "p", model: "b" }] })
 })
 
 test("back drops the results locally and on the server", async () => {

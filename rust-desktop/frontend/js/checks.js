@@ -119,9 +119,15 @@ function checkVerdict(item) {
   const errors = rounds.some((round) => round.error || (round.samples ?? []).some((sample) => sample.error))
   const scored = analyses.some((analysis) => analysis.decision === "scored")
   const partial = analyses.some((analysis) => analysis.decision === "partial")
-  if (errors) return { text: scored ? "готово с ошибками" : "не посчитано", tone: "warning" }
-  if (!scored) return { text: partial ? "частично" : "без результата", tone: "warning" }
+  if (errors) return { text: scored ? "готово с ошибками" : "не посчитано", tone: scored ? "warning" : "" }
+  if (!scored) return { text: partial ? "частично" : "без результата", tone: partial ? "warning" : "" }
   return { text: "готово", tone: "done" }
+}
+// The bar has three steps: one per requested sample, filled only by answers
+// Dubias accepted.
+function checkSampleCount(result) {
+  const samples = (Array.isArray(result?.rounds) ? result.rounds : []).flatMap((round) => Array.isArray(round.samples) ? round.samples : [])
+  return Math.min(3, samples.filter((sample) => sample.state === "complete" || sample.state === "truncated").length)
 }
 function checkErrorText(value) { return String(value ?? "неизвестная ошибка").replace(/\s+/g, " ").trim() }
 function renderCheckView() {
@@ -135,6 +141,7 @@ function renderCheckRun(run = checkState.run) {
   renderCheckView()
   if (!checkState.run) {
     $("check-progress-label").hidden = true
+    $("check-recheck").hidden = true
     $("check-results").innerHTML = ""
     // The tab can be opened before the config arrives; drawing the whole
     // selection here keeps the lists usable after a discard.
@@ -142,16 +149,21 @@ function renderCheckRun(run = checkState.run) {
     return
   }
   renderCheckSelection()
+  // A cancelled model leaves the run: drop it from the list and the counters.
+  const items = (run.results ?? []).filter((item) => item.status !== "cancelled")
+  const total = items.length
+  const completed = items.filter((item) => item.status === "done" || item.status === "error").length
   const label = $("check-progress-label")
-  const percent = run.total ? Math.round(run.completed * 100 / run.total) : 0
-  label.textContent = `${run.completed} / ${run.total} · ${percent}%${run.running ? " · проверяю…" : " · завершено"}`
-  $("check-results").innerHTML = (run.results ?? []).map((item) => {
+  const percent = total ? Math.round(completed * 100 / total) : 0
+  label.textContent = `${completed} / ${total} · ${percent}%${run.running ? " · проверяю…" : " · завершено"}`
+  $("check-recheck").hidden = run.running || !items.length
+  $("check-results").innerHTML = items.map((item) => {
     const failed = item.status === "error" || item.status === "cancelled" || Boolean(item.error)
     const running = item.status === "running"
     const queued = item.status === "queued"
     const verdict = checkVerdict(item)
-    const rowClass = failed ? "is-error" : verdict.tone === "warning" ? "is-warning" : item.status === "done" ? "is-done" : running ? "is-running" : "is-queued"
-    const rowPercent = failed || item.status === "done" ? 100 : 0
+    const rowClass = failed ? "is-error" : verdict.tone ? `is-${verdict.tone}` : running ? "is-running" : queued ? "is-queued" : "is-neutral"
+    const filled = failed ? 0 : running || queued ? Math.max(0, Math.min(3, item.progress ?? 0)) : checkSampleCount(item.result)
     const lines = failed ? [] : checkPredictionLines(item.result)
     const error = (text) => `<p class="check-card-error" data-tip="${checkAttr(text)}">${esc(checkErrorText(text))}</p>`
     const body = failed
@@ -164,8 +176,7 @@ function renderCheckRun(run = checkState.run) {
             : `<div class="check-card-line" data-tip="${checkAttr(line.title)}" data-tip-html="${checkAttr(line.hint)}"><span>${esc(line.name)}</span><strong>${esc(line.percent)}</strong></div>`).join("")}</div>`
         : item.status === "done" ? `<p class="check-card-status">нет отчёта</p>` : ""
     const cancel = run.running && (running || queued) ? `<button type="button" class="check-card-cancel" data-check-cancel-provider="${checkAttr(item.provider)}" data-check-cancel-model="${checkAttr(item.model)}"${checkState.cancelling.has(checkKey(item.provider, item.model)) ? " disabled" : ""}>Отменить</button>` : ""
-    const detail = running ? checkErrorText(item.detail ?? "запускаю Dubias…") : ""
-    const bar = `<div class="check-result-bar${detail ? " has-label" : ""}" role="progressbar" aria-label="Прогресс ${checkAttr(item.provider)} / ${checkAttr(item.model)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${rowPercent}"><span style="width:${rowPercent}%"></span>${detail ? `<span class="check-result-bar-label">${esc(detail)}</span>` : ""}</div>`
+    const bar = `<div class="check-result-bar" role="progressbar" aria-label="Ответы ${checkAttr(item.provider)} / ${checkAttr(item.model)}" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${filled}">${[0, 1, 2].map((step) => `<span${step < filled ? ' class="is-filled"' : ""}></span>`).join("")}</div>`
     return `<article class="check-card ${rowClass}"><div class="check-card-head"><strong data-tip="${checkAttr(`${item.provider} / ${item.model}`)}">${esc(item.provider)} / ${esc(item.model)}</strong><span class="check-card-state">${esc(verdict.text)}</span>${cancel}</div>${body}${bar}</article>`
   }).join("")
   $("check-results").querySelectorAll("[data-check-cancel-provider]").forEach((button) => {
@@ -183,6 +194,7 @@ async function cancelCheckItem(provider, model) {
     const response = await api("/api/checks/cancel", { method: "POST", body: JSON.stringify({ provider, model }) })
     const payload = await response.json()
     if (!response.ok) throw new Error(apiErrorMessage(payload))
+    checkState.selected.delete(key)
     if (epoch === checkEpoch) renderCheckRun(payload)
   } catch (error) {
     flash(false, `Не удалось отменить модель ${model}: ${error.message}`)
@@ -227,11 +239,7 @@ $("check-back").onclick = async () => {
     flash(false, `Не удалось очистить результаты: ${error.message}`)
   }
 }
-$("check-run").onclick = async () => {
-  const models = [...checkState.selected].map((key) => {
-    const [provider, model] = key.split("\u0000")
-    return { provider, model }
-  })
+async function startCheck(models) {
   if (!models.length || checkState.starting || checkState.run?.running) return
   checkState.starting = true
   checkEpoch += 1
@@ -247,4 +255,14 @@ $("check-run").onclick = async () => {
     checkState.starting = false
     renderCheckPage()
   }
+}
+$("check-run").onclick = () => startCheck([...checkState.selected].map((key) => {
+  const [provider, model] = key.split("\u0000")
+  return { provider, model }
+}))
+$("check-recheck").onclick = () => {
+  const models = (checkState.run?.results ?? [])
+    .filter((item) => item.status !== "cancelled")
+    .map(({ provider, model }) => ({ provider, model }))
+  startCheck(models)
 }
