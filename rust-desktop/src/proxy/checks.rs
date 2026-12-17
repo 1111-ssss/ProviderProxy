@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex}, time::Duration};
 use tokio::process::Command;
 
 use super::{routing::{map_headers, string_field, subst}, types::{AppState, Upstream}};
@@ -18,6 +18,8 @@ pub(crate) struct CheckItem {
     pub result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -71,7 +73,7 @@ impl CheckManager {
         if inner.snapshot.running { return Err("A check batch is already running"); }
         inner.snapshot = CheckSnapshot {
             running: true, total: pairs.len(), completed: 0,
-            results: pairs.iter().map(|p| CheckItem { provider: p.provider.clone(), model: p.model.clone(), status: "queued".into(), result: None, error: None }).collect(),
+            results: pairs.iter().map(|p| CheckItem { provider: p.provider.clone(), model: p.model.clone(), status: "queued".into(), result: None, error: None, detail: None }).collect(),
         };
         let (tx, rx) = tokio::sync::watch::channel(false);
         let mut item_senders = Vec::with_capacity(pairs.len());
@@ -119,7 +121,11 @@ impl CheckManager {
                         if *token.borrow() { break; }
                         manager.mark(generation, index, "running", None, None);
                         super::metrics::push_log(&state, format!("Dubias check started: {}/{}", upstream.name, upstream.model));
-                        let outcome = run_one(&upstream, &mut token, &mut item_token).await;
+                        let outcome = {
+                            let progress_manager = manager.clone();
+                            let progress = move |line: String| progress_manager.set_detail(generation, index, line);
+                            run_one(&upstream, &mut token, &mut item_token, progress).await
+                        };
                         let (status, result, error) = match outcome {
                             Ok(value) => ("done", Some(value), None),
                             Err(error) if error == "Check cancelled" => ("cancelled", None, Some(error)),
@@ -152,47 +158,89 @@ impl CheckManager {
     fn mark(&self, generation: u64, index: usize, status: &str, result: Option<Value>, error: Option<String>) {
         let mut inner = self.inner.lock().unwrap();
         if inner.generation != generation { return; }
-        if let Some(item) = inner.snapshot.results.get_mut(index) { item.status=status.into(); item.result=result; item.error=error; }
+        if let Some(item) = inner.snapshot.results.get_mut(index) { item.status=status.into(); item.result=result; item.error=error; item.detail=None; }
         inner.snapshot.completed = inner.snapshot.results.iter().filter(|i| matches!(i.status.as_str(), "done" | "error" | "cancelled")).count();
+    }
+    fn set_detail(&self, generation: u64, index: usize, detail: String) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.generation != generation { return; }
+        if let Some(item) = inner.snapshot.results.get_mut(index) {
+            if item.status == "running" { item.detail = Some(detail); }
+        }
     }
 }
 
-async fn run_one(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<bool>, item_cancel: &mut tokio::sync::watch::Receiver<bool>) -> Result<Value, String> {
+async fn run_one<F: Fn(String) + Send + 'static>(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<bool>, item_cancel: &mut tokio::sync::watch::Receiver<bool>, progress: F) -> Result<Value, String> {
     if *cancel.borrow() || *item_cancel.borrow() { return Err("Check cancelled".into()); }
     let runner = runner_path()?;
     let script = latest_dubias_script().await?;
     if *cancel.borrow() || *item_cancel.borrow() { return Err("Check cancelled".into()); }
-    let mut command = build_command(runner, script, upstream);
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let output = std::env::temp_dir().join(format!("pp-dubias-{}-{}.json", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_file(&output);
+    let mut command = build_command(runner, script, upstream, &output);
     // Dubias targets the upstream URL directly and never receives a proxy alias.
     let mut child = command.kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|error| format!("Dubias runtime failed to start: {error}"))?;
     let stdout = child.stdout.take().ok_or("Dubias stdout unavailable")?;
     let stderr = child.stderr.take().ok_or("Dubias stderr unavailable")?;
-    let stdout_task = tokio::spawn(async move { let mut bytes = Vec::new(); use tokio::io::AsyncReadExt; let _ = stdout.take(8 * 1024 * 1024).read_to_end(&mut bytes).await; bytes });
-    let stderr_task = tokio::spawn(async move { let mut bytes = Vec::new(); use tokio::io::AsyncReadExt; let _ = stderr.take(64 * 1024).read_to_end(&mut bytes).await; bytes });
+    let stdout_task = tokio::spawn(async move { let mut bytes = Vec::new(); use tokio::io::AsyncReadExt; let _ = stdout.take(64 * 1024).read_to_end(&mut bytes).await; bytes });
+    // stderr carries the live progress lines; the JSON report goes to a file so
+    // the bar can show what Dubias is doing instead of a silent spinner.
+    let stderr_task = tokio::spawn(async move {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut reader = BufReader::new(stderr);
+        let mut bytes = Vec::new();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) => break,
+                Ok(_) => {
+                    if bytes.len() < 64 * 1024 { bytes.extend_from_slice(line.as_bytes()); }
+                    if let Some(detail) = progress_line(&line) { progress(detail); }
+                }
+                Err(_) => break,
+            }
+        }
+        bytes
+    });
     let status = tokio::select! {
         biased;
         _ = cancel.changed() => {
             let _ = child.kill().await;
             let _ = child.wait().await;
+            let _ = std::fs::remove_file(&output);
             return Err("Check cancelled".into());
         }
         _ = item_cancel.changed() => {
             let _ = child.kill().await;
             let _ = child.wait().await;
+            let _ = std::fs::remove_file(&output);
             return Err("Check cancelled".into());
         }
         status = tokio::time::timeout(Duration::from_secs(600), child.wait()) => status.map_err(|_| "Dubias check timed out".to_string())?.map_err(|_| "Dubias check process failed".to_string())?,
     };
     let stdout = stdout_task.await.map_err(|_| "Dubias output read failed".to_string())?;
     let stderr = stderr_task.await.map_err(|_| "Dubias error read failed".to_string())?;
-    if *cancel.borrow() || *item_cancel.borrow() { return Err("Check cancelled".into()); }
-    // Dubias exits with 1 when individual samples fail but still prints a
-    // complete report; keeping it lets the UI show partial results.
-    if let Ok(value) = serde_json::from_slice::<Value>(&stdout) {
-        let batch = value.get("schema").and_then(Value::as_str) == Some("fpd-detection-batch-v1");
-        let report = if batch { value.get("results").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(Value::Null) } else { value };
-        if report.get("schema").and_then(Value::as_str) == Some("fpd-detection-v1") && report.get("rounds").is_some_and(Value::is_array) && report.get("analysis").is_some_and(Value::is_object) {
-            return Ok(report);
+    if *cancel.borrow() || *item_cancel.borrow() { let _ = std::fs::remove_file(&output); return Err("Check cancelled".into()); }
+    let report_file = std::fs::read(&output).ok().filter(|bytes| !bytes.is_empty());
+    let _ = std::fs::remove_file(&output);
+    let report: &[u8] = report_file.as_deref().unwrap_or(&stdout);
+    // Dubias exits with 1 when individual samples fail but still writes a
+    // report -- sometimes without `analysis` when nothing could be scored.
+    // Keeping it lets the UI show the round errors instead of a blank failure.
+    if !report.is_empty() {
+        if let Ok(value) = serde_json::from_slice::<Value>(report) {
+            let batch = value.get("schema").and_then(Value::as_str) == Some("fpd-detection-batch-v1");
+            let report = if batch { value.get("results").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(Value::Null) } else { value };
+            if report.get("schema").and_then(Value::as_str) == Some("fpd-detection-v1") && report.get("rounds").is_some_and(Value::is_array) {
+                let mut report = report;
+                flag_empty_samples(&mut report);
+                return Ok(report);
+            }
+            if !status.success() {
+                return Err(safe_error(&String::from_utf8_lossy(&stderr), "", upstream, status.code()));
+            }
         }
     }
     if !status.success() {
@@ -201,7 +249,46 @@ async fn run_one(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<
     Err("Dubias returned invalid JSON".into())
 }
 
-fn build_command(runner: PathBuf, script: PathBuf, upstream: &Upstream) -> Command {
+/// Dubias counts a sample as answered whenever it returns a complete state,
+/// even if the provider sent an empty body. An empty reply is no answer, and a
+/// score that may include one cannot be trusted: mark the samples and drop the
+/// round analysis so the card shows the real reason instead of a percent.
+fn flag_empty_samples(report: &mut Value) {
+    let Some(rounds) = report.get_mut("rounds").and_then(Value::as_array_mut) else { return };
+    for round in rounds.iter_mut() {
+        let Some(samples) = round.get_mut("samples").and_then(Value::as_array_mut) else { continue };
+        let is_empty = |sample: &Value| ["rawText", "text"].iter().all(|key| sample.get(*key).and_then(Value::as_str).is_none_or(|text| text.trim().is_empty()));
+        let mut empty = false;
+        for sample in samples.iter_mut().filter(|sample| is_empty(sample)) {
+            empty = true;
+            if let Some(object) = sample.as_object_mut() { object.insert("error".into(), Value::String("Модель ответила пусто".into())); }
+        }
+        if empty {
+            if let Some(object) = round.as_object_mut() {
+                object.remove("analysis");
+                object.insert("error".into(), Value::String("Модель ответила пусто".into()));
+            }
+        }
+    }
+}
+
+fn progress_line(raw: &str) -> Option<String> {
+    let raw = raw.rsplit('\r').next().unwrap_or("").trim();
+    if raw.len() > 500 { return None; }
+    let mut line = String::new();
+    let mut escape = false;
+    for ch in raw.chars() {
+        if escape { if ch.is_ascii_alphabetic() { escape = false; } continue; }
+        if ch == '\u{1b}' { escape = true; continue; }
+        if !ch.is_control() { line.push(ch); }
+    }
+    let line = line.trim();
+    if !line.starts_with('[') { return None; }
+    if !(line.contains("Sample") || line.contains("Leading:") || line.contains("Not scored:") || line.contains("All rounds")) { return None; }
+    Some(line.chars().take(140).collect())
+}
+
+fn build_command(runner: PathBuf, script: PathBuf, upstream: &Upstream, output: &Path) -> Command {
     let mut command = Command::new(runner);
     use base64::Engine;
     let preload = base64::engine::general_purpose::STANDARD.encode(include_str!("../../vendor/dubias/headers.mjs"));
@@ -210,7 +297,7 @@ fn build_command(runner: PathBuf, script: PathBuf, upstream: &Upstream) -> Comma
     command.env("PP_DUBIAS_HEADERS", serde_json::to_string(&upstream.headers).unwrap());
     command.env("PP_DUBIAS_BASE_URL", &upstream.base_url);
     command.env("API_KEY", &upstream.api_key);
-    command.arg(script).arg("-b").arg(&upstream.base_url).arg("-a").arg("cc").arg("-m").arg(&upstream.model).arg("--count").arg("3").arg("-p").arg("1").arg("-n").arg("1").arg("--json").arg("--no-update-check").arg("--timeout").arg("180");
+    command.arg(script).arg("-b").arg(&upstream.base_url).arg("-a").arg("cc").arg("-m").arg(&upstream.model).arg("--count").arg("3").arg("-p").arg("1").arg("-n").arg("1").arg("--no-stream").arg("--output").arg(output).arg("--no-update-check").arg("--timeout").arg("180");
     command.env("FPD_NO_UPDATE_CHECK", "1");
     #[cfg(debug_assertions)] command.current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/dubias"));
     for (key, value) in &upstream.headers {
@@ -455,7 +542,7 @@ mod tests {
         let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
         let (_tx, mut rx) = tokio::sync::watch::channel(false);
         let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
-        let result = run_one(&upstream, &mut rx, &mut item_rx).await.unwrap();
+        let result = run_one(&upstream, &mut rx, &mut item_rx, |_| {}).await.unwrap();
         assert_eq!(result["schema"], "fpd-detection-v1");
         assert!(result["rounds"].is_array());
         std::env::remove_var("PP_DUBIAS_RUNNER");
@@ -471,7 +558,7 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("pp-dubias-partial-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let runner = directory.join("fake-node");
-        std::fs::write(&runner, "#!/bin/sh\nprintf '%s' '{\"schema\":\"fpd-detection-v1\",\"rounds\":[{\"error\":\"sample timeout\"}],\"analysis\":{\"decision\":\"partial\",\"results\":[]}}'\nexit 1\n").unwrap();
+        std::fs::write(&runner, "#!/bin/sh\nprintf '%s' '{\"schema\":\"fpd-detection-v1\",\"rounds\":[{\"error\":\"sample timeout\"}]}'\nexit 1\n").unwrap();
         std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o755)).unwrap();
         let script = directory.join("fake-fpd.js");
         std::fs::write(&script, "").unwrap();
@@ -480,8 +567,36 @@ mod tests {
         let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
         let (_tx, mut rx) = tokio::sync::watch::channel(false);
         let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
-        let result = run_one(&upstream, &mut rx, &mut item_rx).await.unwrap();
+        let result = run_one(&upstream, &mut rx, &mut item_rx, |_| {}).await.unwrap();
         assert_eq!(result["rounds"][0]["error"], "sample timeout");
+        std::env::remove_var("PP_DUBIAS_RUNNER");
+        std::env::remove_var("PP_DUBIAS_SCRIPT");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn output_file_report_and_live_progress_survive_exit_code_one() {
+        let _env = ENV_LOCK.lock().await;
+        use std::os::unix::fs::PermissionsExt;
+        let directory = std::env::temp_dir().join(format!("pp-dubias-output-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let runner = directory.join("fake-node");
+        std::fs::write(&runner, "#!/bin/sh\nout=\nprev=\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"--output\" ]; then out=\"$arg\"; fi\n  prev=\"$arg\"\ndone\nprintf '[1/3] Sample 1: scored (6/6)\\n[1/3] Not scored: HTTP 503\\n' >&2\nprintf '%s' '{\"schema\":\"fpd-detection-v1\",\"rounds\":[{\"error\":\"HTTP 503\"}]}' > \"$out\"\nexit 1\n").unwrap();
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = directory.join("fake-fpd.js");
+        std::fs::write(&script, "").unwrap();
+        std::env::set_var("PP_DUBIAS_RUNNER", &runner);
+        std::env::set_var("PP_DUBIAS_SCRIPT", &script);
+        let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
+        let (_tx, mut rx) = tokio::sync::watch::channel(false);
+        let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let result = run_one(&upstream, &mut rx, &mut item_rx, move |line| sink.lock().unwrap().push(line)).await.unwrap();
+        assert_eq!(result["rounds"][0]["error"], "HTTP 503");
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|line| line.contains("Not scored: HTTP 503")), "{seen:?}");
         std::env::remove_var("PP_DUBIAS_RUNNER");
         std::env::remove_var("PP_DUBIAS_SCRIPT");
         std::fs::remove_dir_all(directory).unwrap();
@@ -511,7 +626,7 @@ mod tests {
     #[test]
     fn command_uses_direct_provider_url_model_and_scored_sample_count() {
         let upstream = Upstream { name: "p".into(), base_url: "https://provider.example/v1".into(), model: "provider-model-id".into(), api_key: "provider-secret".into(), headers: HashMap::new() };
-        let command = build_command(PathBuf::from("fake-node"), PathBuf::from("fake-fpd.js"), &upstream);
+        let command = build_command(PathBuf::from("fake-node"), PathBuf::from("fake-fpd.js"), &upstream, Path::new("/tmp/pp-report.json"));
         let args: Vec<_> = command.as_std().get_args().map(|v| v.to_string_lossy().into_owned()).collect();
         assert!(args.windows(2).any(|pair| pair == ["-b", "https://provider.example/v1"]));
         assert!(!args.iter().any(|arg| arg.contains("provider-secret")));
@@ -520,6 +635,48 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["--count", "3"]));
         assert!(args.windows(2).any(|pair| pair == ["-p", "1"]));
         assert!(args.windows(2).any(|pair| pair == ["-n", "1"]));
+        assert!(args.iter().any(|arg| arg == "--no-stream"));
+        assert!(args.windows(2).any(|pair| pair == ["--output", "/tmp/pp-report.json"]));
+        assert!(!args.iter().any(|arg| arg == "--json"));
         assert!(!args.iter().any(|arg| arg.contains("127.0.0.1:8787")));
+    }
+
+    #[test]
+    fn empty_replies_are_not_counted_as_answers() {
+        let mut report = serde_json::json!({
+            "schema": "fpd-detection-v1",
+            "rounds": [
+                {
+                    "analysis": { "decision": "scored", "results": [] },
+                    "samples": [
+                        { "state": "complete", "text": "", "rawText": "" },
+                        { "state": "complete", "text": "1, 2, 3", "rawText": "1, 2, 3" }
+                    ]
+                },
+                {
+                    "analysis": { "decision": "scored", "results": [] },
+                    "samples": [
+                        { "state": "complete", "text": "  \n ", "rawText": "" },
+                        { "state": "complete", "text": "", "rawText": "   " }
+                    ]
+                }
+            ]
+        });
+        flag_empty_samples(&mut report);
+        assert_eq!(report["rounds"][0]["samples"][0]["error"], "Модель ответила пусто");
+        assert!(report["rounds"][0]["samples"][1].get("error").is_none());
+        assert_eq!(report["rounds"][0]["error"], "Модель ответила пусто");
+        assert!(report["rounds"][0].get("analysis").is_none());
+        assert_eq!(report["rounds"][1]["error"], "Модель ответила пусто");
+        assert_eq!(report["rounds"][1]["samples"][0]["error"], "Модель ответила пусто");
+        assert!(report["rounds"][1].get("analysis").is_none());
+    }
+
+    #[test]
+    fn progress_lines_are_short_and_free_of_ansi() {
+        assert_eq!(progress_line("[1/3] Sample 1 (retry 0): collecting numbers (2/6)\n").as_deref(), Some("[1/3] Sample 1 (retry 0): collecting numbers (2/6)"));
+        assert_eq!(progress_line("[2/3] Leading: model · 81.2%\n").as_deref(), Some("[2/3] Leading: model · 81.2%"));
+        assert_eq!(progress_line("\u{1b}[2K[1/3] Sample 2: scored (6/6)"), Some("[1/3] Sample 2: scored (6/6)".into()));
+        assert_eq!(progress_line("Some unrelated dashboard line"), None);
     }
 }

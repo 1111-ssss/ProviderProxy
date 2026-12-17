@@ -13,8 +13,7 @@ function checkConnected(provider, model) {
 }
 function checkKey(provider, model) { return `${provider}\u0000${model}` }
 function renderCheckSelection() {
-  const connected = Object.keys(cfg.providers ?? {}).reduce((count, provider) => count + checkModelIds(provider).filter((model) => checkConnected(provider, model)).length, 0)
-  $("check-selection-count").textContent = `Выбрано ${checkState.selected.size} · подключено ${connected}`
+  $("check-selection-count").textContent = `Выбрано ${checkState.selected.size}`
   $("check-run").disabled = checkState.starting || Boolean(checkState.run?.running) || !checkState.selected.size
 }
 function renderCheckPage() {
@@ -88,16 +87,41 @@ function checkPredictionLines(result) {
     const candidates = (Array.isArray(analysis.results) ? analysis.results : []).slice(0, 3)
     const prediction = analysis.prediction_name ?? candidates[0]?.display_name
     const percent = analysis.probability ?? candidates[0]?.probability
+    const measured = percent != null && Number.isFinite(Number(percent))
+    const shown = candidates.map((item) => `${item.display_name ?? "неизвестная модель"} — ${checkPercent(item.probability)}`)
     return {
       name: names[analysis.decision] ?? prediction ?? analysis.decision ?? "анализ завершён",
-      percent: percent == null ? "—" : checkPercent(percent),
-      title: candidates.map((item) => `${item.display_name ?? "неизвестная модель"} — ${checkPercent(item.probability)}`).join(" · "),
+      percent: measured ? checkPercent(percent) : "",
+      note: !measured,
+      title: shown.join(" · "),
+      hint: shown.map(esc).join("<br>"),
     }
   })
+  const seen = new Set()
   for (const round of rounds) {
-    for (const error of [round.error, ...(round.samples ?? []).map((sample) => sample.error)].filter(Boolean)) lines.push({ error: String(error) })
+    for (const error of [round.error, ...(round.samples ?? []).map((sample) => sample.error)].filter(Boolean)) {
+      if (seen.has(error)) continue
+      seen.add(error)
+      lines.push({ error: String(error) })
+    }
   }
   return lines.length ? lines : [{ error: "нет результатов анализа" }]
+}
+function checkVerdict(item) {
+  if (item.status === "running") return { text: "проверяется", tone: "" }
+  if (item.status === "queued") return { text: "в очереди", tone: "" }
+  if (item.status === "cancelled") return { text: "отменено", tone: "error" }
+  if (item.status === "error") return { text: "ошибка", tone: "error" }
+  const result = item.result
+  const rounds = Array.isArray(result?.rounds) ? result.rounds : []
+  const analyses = rounds.map((round) => round.analysis).filter(Boolean)
+  if (!analyses.length && result?.analysis) analyses.push(result.analysis)
+  const errors = rounds.some((round) => round.error || (round.samples ?? []).some((sample) => sample.error))
+  const scored = analyses.some((analysis) => analysis.decision === "scored")
+  const partial = analyses.some((analysis) => analysis.decision === "partial")
+  if (errors) return { text: scored ? "готово с ошибками" : "не посчитано", tone: "warning" }
+  if (!scored) return { text: partial ? "частично" : "без результата", tone: "warning" }
+  return { text: "готово", tone: "done" }
 }
 function checkErrorText(value) { return String(value ?? "неизвестная ошибка").replace(/\s+/g, " ").trim() }
 function renderCheckView() {
@@ -125,19 +149,24 @@ function renderCheckRun(run = checkState.run) {
     const failed = item.status === "error" || item.status === "cancelled" || Boolean(item.error)
     const running = item.status === "running"
     const queued = item.status === "queued"
-    const state = running ? "проверяется" : queued ? "в очереди" : failed ? (item.status === "cancelled" ? "отменено" : "ошибка") : "готово"
-    const rowClass = failed ? "is-error" : item.status === "done" ? "is-done" : running ? "is-running" : "is-queued"
+    const verdict = checkVerdict(item)
+    const rowClass = failed ? "is-error" : verdict.tone === "warning" ? "is-warning" : item.status === "done" ? "is-done" : running ? "is-running" : "is-queued"
     const rowPercent = failed || item.status === "done" ? 100 : 0
     const lines = failed ? [] : checkPredictionLines(item.result)
+    const error = (text) => `<p class="check-card-error" data-tip="${checkAttr(text)}">${esc(checkErrorText(text))}</p>`
     const body = failed
-      ? `<p class="check-card-error">${esc(item.status === "cancelled" ? "Проверка отменена" : checkErrorText(item.error))}</p>`
+      ? error(item.status === "cancelled" ? "Проверка отменена" : item.error)
       : lines.length
         ? `<div class="check-card-lines">${lines.map((line) => line.error
-          ? `<p class="check-card-error">${esc(checkErrorText(line.error))}</p>`
-          : `<div class="check-card-line" data-tip="${checkAttr(line.title)}"><span>${esc(line.name)}</span><strong>${esc(line.percent)}</strong></div>`).join("")}</div>`
+          ? error(line.error)
+          : line.note
+            ? `<p class="check-card-note"${line.title ? ` data-tip="${checkAttr(line.title)}" data-tip-html="${checkAttr(line.hint)}"` : ""}>${esc(line.name)}</p>`
+            : `<div class="check-card-line" data-tip="${checkAttr(line.title)}" data-tip-html="${checkAttr(line.hint)}"><span>${esc(line.name)}</span><strong>${esc(line.percent)}</strong></div>`).join("")}</div>`
         : item.status === "done" ? `<p class="check-card-status">нет отчёта</p>` : ""
     const cancel = run.running && (running || queued) ? `<button type="button" class="check-card-cancel" data-check-cancel-provider="${checkAttr(item.provider)}" data-check-cancel-model="${checkAttr(item.model)}"${checkState.cancelling.has(checkKey(item.provider, item.model)) ? " disabled" : ""}>Отменить</button>` : ""
-    return `<article class="check-card ${rowClass}"><div class="check-card-head"><strong>${esc(item.provider)} / ${esc(item.model)}</strong><span class="check-card-state">${esc(state)}</span>${cancel}</div>${body}<div class="check-result-bar" role="progressbar" aria-label="Прогресс ${checkAttr(item.provider)} / ${checkAttr(item.model)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${rowPercent}"><span style="width:${rowPercent}%"></span></div></article>`
+    const detail = running ? checkErrorText(item.detail ?? "запускаю Dubias…") : ""
+    const bar = `<div class="check-result-bar${detail ? " has-label" : ""}" role="progressbar" aria-label="Прогресс ${checkAttr(item.provider)} / ${checkAttr(item.model)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${rowPercent}"><span style="width:${rowPercent}%"></span>${detail ? `<span class="check-result-bar-label">${esc(detail)}</span>` : ""}</div>`
+    return `<article class="check-card ${rowClass}"><div class="check-card-head"><strong data-tip="${checkAttr(`${item.provider} / ${item.model}`)}">${esc(item.provider)} / ${esc(item.model)}</strong><span class="check-card-state">${esc(verdict.text)}</span>${cancel}</div>${body}${bar}</article>`
   }).join("")
   $("check-results").querySelectorAll("[data-check-cancel-provider]").forEach((button) => {
     button.onclick = () => cancelCheckItem(button.dataset.checkCancelProvider, button.dataset.checkCancelModel)

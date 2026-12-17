@@ -60,7 +60,7 @@ test("auto-all connected count includes currently available effective models", (
     models: ["old"], autoSelectedModels: [], modelAvailability: { fresh: { available: true }, gone: { available: false } },
   } } })
   vm.runInContext("renderCheckPage()", sandbox)
-  assert.equal($("check-selection-count").textContent, "Выбрано 0 · подключено 1")
+  assert.equal($("check-selection-count").textContent, "Выбрано 0")
   assert.match($("check-provider-options").innerHTML, /auto:1/)
 })
 
@@ -68,11 +68,11 @@ test("connected models come first and clear selection updates the count", () => 
   const { sandbox, $ } = harness({ providers: { alpha: { models: ["zeta"], manualModels: ["one"] } } })
   assert.deepEqual(Array.from(vm.runInContext('checkModelIds("alpha")', sandbox)), ["zeta", "one"])
   vm.runInContext('renderCheckPage(); checkState.selected.add("alpha\\u0000one"); renderCheckPage()', sandbox)
-  assert.equal($("check-selection-count").textContent, "Выбрано 1 · подключено 1")
+  assert.equal($("check-selection-count").textContent, "Выбрано 1")
   assert.equal($("check-run").disabled, false)
   assert.doesNotMatch($("check-model-list").innerHTML, /is-connected/)
   $("check-clear-selection").onclick()
-  assert.equal($("check-selection-count").textContent, "Выбрано 0 · подключено 1")
+  assert.equal($("check-selection-count").textContent, "Выбрано 0")
   assert.equal($("check-run").disabled, true)
 })
 
@@ -91,7 +91,7 @@ test("providers without saved models remain selectable and refresh on choice", a
 test("selection pruning removes deleted providers and models", () => {
   const { sandbox, $ } = harness({ providers: { alpha: { models: ["one"] } } })
   vm.runInContext('checkState.selected.add("missing\\u0000old"); checkState.selected.add("alpha\\u0000gone"); renderCheckPage()', sandbox)
-  assert.equal($("check-selection-count").textContent, "Выбрано 0 · подключено 1")
+  assert.equal($("check-selection-count").textContent, "Выбрано 0")
 })
 
 test("submit posts provider/model pairs and locks model controls until response", async () => {
@@ -149,10 +149,32 @@ test("renders top three report candidates, partial state, unscorable, not-model,
   assert.match(html, /частичный результат/)
   assert.match(html, /70\.0%/)
   assert.match(html, /data-tip="First — 70\.0% · Second — 20\.0% · Third — 10\.0%"/)
+  assert.match(html, /data-tip-html="First — 70\.0%&lt;br&gt;Second — 20\.0%&lt;br&gt;Third — 10\.0%"/)
   assert.match(html, /недостаточно образцов/)
   assert.match(html, /ответ не похож на языковую модель/)
   assert.match(html, /timeout/)
+  assert.match(html, /не посчитано/)
+  assert.match(html, /is-warning/)
+  assert.doesNotMatch(html, /is-done/)
   assert.doesNotMatch(html, /Hidden/)
+})
+
+test("a report without a measured prediction is a note, not a fake percent", () => {
+  const { sandbox, $ } = harness({ providers: {} })
+  vm.runInContext(`renderCheckRun({ running: false, total: 1, completed: 1, results: [{ provider: "p", model: "m", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ analysis: { decision: "partial", results: [{ display_name: "ModelA" }, { display_name: "ModelB" }] }, samples: [{ error: "HTTP 503: busy" }] }] } }] })`, sandbox)
+  const html = $("check-results").innerHTML
+  assert.match(html, /<p class="check-card-note"[^>]*>частичный результат<\/p>/)
+  assert.match(html, /не посчитано/)
+  assert.doesNotMatch(html, /<strong>—<\/strong>/)
+})
+
+test("an empty reply is not an answer: one reason line and no percent", () => {
+  const { sandbox, $ } = harness({ providers: {} })
+  vm.runInContext(`renderCheckRun({ running: false, total: 1, completed: 1, results: [{ provider: "p", model: "m", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ error: "Модель ответила пусто", samples: [{ error: "Модель ответила пусто" }, { error: "Модель ответила пусто" }] }] } }] })`, sandbox)
+  const html = $("check-results").innerHTML
+  assert.match(html, /не посчитано/)
+  assert.equal((html.match(/class="check-card-error"/g) ?? []).length, 1)
+  assert.doesNotMatch(html, /<div class="check-card-line"/)
 })
 
 test("each result line is a card row with a hover hint listing all three candidates", () => {
@@ -162,6 +184,7 @@ test("each result line is a card row with a hover hint listing all three candida
   assert.match(html, /class="check-card /)
   assert.match(html, /<span>ModelX<\/span><strong>99\.8%<\/strong>/)
   assert.match(html, /data-tip="ModelX — 99\.8% · ModelY — 0\.1% · ModelZ — 0\.1%"/)
+  assert.match(html, /data-tip-html="ModelX — 99\.8%&lt;br&gt;ModelY — 0\.1%&lt;br&gt;ModelZ — 0\.1%"/)
   assert.doesNotMatch(html, /ModelX · 99\.8% · ещё:/)
 })
 
@@ -180,6 +203,17 @@ test("each selected model gets its own progress bar even when another fails", ()
   assert.match(html, /p \/ next/)
   assert.match(html, /Проверка отменена/)
   assert.equal((html.match(/class="check-result-bar"/g) ?? []).length, 3)
+})
+
+test("a running card shows Dubias progress inside the bar", () => {
+  const { sandbox, $ } = harness({ providers: {} })
+  vm.runInContext(`renderCheckRun({ running: true, total: 2, completed: 0, results: [
+    { provider: "p", model: "m", status: "running", detail: "[1/3] Sample 1: collecting numbers (2/6)" },
+    { provider: "p", model: "q", status: "queued" },
+  ] })`, sandbox)
+  const html = $("check-results").innerHTML
+  assert.match(html, /check-result-bar has-label/)
+  assert.match(html, /check-result-bar-label[^>]*>\[1\/3\] Sample 1: collecting numbers \(2\/6\)/)
 })
 
 test("back drops the results locally and on the server", async () => {
