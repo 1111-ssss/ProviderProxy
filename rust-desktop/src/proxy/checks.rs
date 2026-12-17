@@ -29,7 +29,11 @@ pub(crate) struct CheckSnapshot {
 }
 
 #[derive(Default)]
-struct Inner { snapshot: CheckSnapshot, cancel: Option<tokio::sync::watch::Sender<bool>> }
+struct Inner {
+    snapshot: CheckSnapshot,
+    cancel: Option<tokio::sync::watch::Sender<bool>>,
+    item_cancel: Vec<tokio::sync::watch::Sender<bool>>,
+}
 
 impl Default for CheckSnapshot {
     fn default() -> Self { Self { running: false, total: 0, completed: 0, results: vec![] } }
@@ -44,6 +48,13 @@ impl CheckManager {
         let inner = self.inner.lock().unwrap();
         if let Some(cancel) = &inner.cancel { let _ = cancel.send(true); true } else { false }
     }
+    pub(crate) fn cancel_item(&self, provider: &str, model: &str) -> bool {
+        let inner = self.inner.lock().unwrap();
+        let Some(index) = inner.snapshot.results.iter().position(|item| item.provider == provider && item.model == model) else { return false; };
+        let Some(cancel) = inner.item_cancel.get(index) else { return false; };
+        let _ = cancel.send(true);
+        true
+    }
     pub(crate) fn start(self: &Arc<Self>, state: AppState, config: Value, pairs: Vec<CheckPair>, concurrency: usize) -> Result<CheckSnapshot, &'static str> {
         let mut inner = self.inner.lock().unwrap();
         if inner.snapshot.running { return Err("A check batch is already running"); }
@@ -52,15 +63,24 @@ impl CheckManager {
             results: pairs.iter().map(|p| CheckItem { provider: p.provider.clone(), model: p.model.clone(), status: "queued".into(), result: None, error: None }).collect(),
         };
         let (tx, rx) = tokio::sync::watch::channel(false);
+        let mut item_senders = Vec::with_capacity(pairs.len());
+        let mut item_receivers = Vec::with_capacity(pairs.len());
+        for _ in &pairs {
+            let (item_tx, item_rx) = tokio::sync::watch::channel(false);
+            item_senders.push(item_tx);
+            item_receivers.push(item_rx);
+        }
         inner.cancel = Some(tx);
+        inner.item_cancel = item_senders;
         let manager = self.clone();
         let snapshot = inner.snapshot.clone();
-        tokio::spawn(async move { manager.run(state, config, pairs, concurrency, rx).await; });
+        tokio::spawn(async move { manager.run(state, config, pairs, concurrency, rx, item_receivers).await; });
         Ok(snapshot)
     }
-    async fn run(self: Arc<Self>, state: AppState, config: Value, pairs: Vec<CheckPair>, concurrency: usize, mut cancel: tokio::sync::watch::Receiver<bool>) {
+    async fn run(self: Arc<Self>, state: AppState, config: Value, pairs: Vec<CheckPair>, concurrency: usize, mut cancel: tokio::sync::watch::Receiver<bool>, item_receivers: Vec<tokio::sync::watch::Receiver<bool>>) {
         use futures_util::stream::{FuturesUnordered, StreamExt};
         use tokio::task::JoinHandle;
+        let mut item_cancel: HashMap<usize, _> = item_receivers.into_iter().enumerate().collect();
         let providers = config.get("providers").and_then(Value::as_object);
         let work: Vec<(usize, Upstream)> = pairs.iter().enumerate().filter_map(|(i,p)| {
             let provider = providers?.get(&p.provider)?;
@@ -76,13 +96,17 @@ impl CheckManager {
         loop {
             while running.len() < concurrency && !*cancel.borrow() {
                 let Some(group) = groups.next() else { break };
+                let group: Vec<_> = group.into_iter().map(|(index, upstream)| {
+                    let item_rx = item_cancel.remove(&index).unwrap_or_else(|| tokio::sync::watch::channel(false).1);
+                    (index, upstream, item_rx)
+                }).collect();
                 let manager = self.clone(); let mut token = cancel.clone(); let state = state.clone();
                 running.push(tokio::spawn(async move {
-                    for (index, upstream) in group {
+                    for (index, upstream, mut item_token) in group {
                         if *token.borrow() { break; }
                         manager.mark(index, "running", None, None);
                         super::metrics::push_log(&state, format!("Dubias check started: {}/{}", upstream.name, upstream.model));
-                        let outcome = run_one(&upstream, &mut token).await;
+                        let outcome = run_one(&upstream, &mut token, &mut item_token).await;
                         let (status, result, error) = match outcome {
                             Ok(value) => ("done", Some(value), None),
                             Err(error) if error == "Check cancelled" => ("cancelled", None, Some(error)),
@@ -90,7 +114,7 @@ impl CheckManager {
                         };
                         manager.mark(index, status, result, error.clone());
                         super::metrics::push_log(&state, format!("Dubias check {}: {}/{}{}", status, upstream.name, upstream.model, error.map(|e| format!(" ({e})")).unwrap_or_default()));
-                        if status == "cancelled" { break; }
+                        if status == "cancelled" && *token.borrow() { break; }
                     }
                 }));
             }
@@ -108,6 +132,7 @@ impl CheckManager {
         inner.snapshot.completed = inner.snapshot.results.iter().filter(|i| matches!(i.status.as_str(), "done" | "error" | "cancelled")).count();
         inner.snapshot.running = false;
         inner.cancel = None;
+        inner.item_cancel.clear();
         super::metrics::push_log(&state, format!("Dubias check batch finished: {}/{} models completed, {} errors{}", inner.snapshot.completed, inner.snapshot.total, inner.snapshot.results.iter().filter(|i| i.status == "error").count(), if cancelled { " (cancelled)" } else { "" }));
     }
     fn mark(&self, index: usize, status: &str, result: Option<Value>, error: Option<String>) {
@@ -117,14 +142,14 @@ impl CheckManager {
     }
 }
 
-async fn run_one(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<bool>) -> Result<Value, String> {
-    if *cancel.borrow() { return Err("Check cancelled".into()); }
+async fn run_one(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<bool>, item_cancel: &mut tokio::sync::watch::Receiver<bool>) -> Result<Value, String> {
+    if *cancel.borrow() || *item_cancel.borrow() { return Err("Check cancelled".into()); }
     let runner = runner_path()?;
     let script = latest_dubias_script().await?;
-    if *cancel.borrow() { return Err("Check cancelled".into()); }
+    if *cancel.borrow() || *item_cancel.borrow() { return Err("Check cancelled".into()); }
     let mut command = build_command(runner, script, upstream);
     // Dubias targets the upstream URL directly and never receives a proxy alias.
-    let mut child = command.kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|_| "Bundled Dubias runtime is unavailable".to_string())?;
+    let mut child = command.kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|error| format!("Dubias runtime failed to start: {error}"))?;
     let stdout = child.stdout.take().ok_or("Dubias stdout unavailable")?;
     let stderr = child.stderr.take().ok_or("Dubias stderr unavailable")?;
     let stdout_task = tokio::spawn(async move { let mut bytes = Vec::new(); use tokio::io::AsyncReadExt; let _ = stdout.take(8 * 1024 * 1024).read_to_end(&mut bytes).await; bytes });
@@ -136,18 +161,29 @@ async fn run_one(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<
             let _ = child.wait().await;
             return Err("Check cancelled".into());
         }
+        _ = item_cancel.changed() => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err("Check cancelled".into());
+        }
         status = tokio::time::timeout(Duration::from_secs(600), child.wait()) => status.map_err(|_| "Dubias check timed out".to_string())?.map_err(|_| "Dubias check process failed".to_string())?,
     };
     let stdout = stdout_task.await.map_err(|_| "Dubias output read failed".to_string())?;
     let stderr = stderr_task.await.map_err(|_| "Dubias error read failed".to_string())?;
-    if !status.success() { return Err(safe_error(&String::from_utf8_lossy(&stderr), upstream)); }
-    let value: Value = serde_json::from_slice(&stdout).map_err(|_| "Dubias returned invalid JSON".to_string())?;
-    let batch = value.get("schema").and_then(Value::as_str) == Some("fpd-detection-batch-v1");
-    let report = if batch { value.get("results").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(Value::Null) } else { value };
-    if report.get("schema").and_then(Value::as_str) != Some("fpd-detection-v1") || !report.get("rounds").is_some_and(Value::is_array) || !report.get("analysis").is_some_and(Value::is_object) {
-        return Err("Dubias returned an incomplete detection report".into());
+    if *cancel.borrow() || *item_cancel.borrow() { return Err("Check cancelled".into()); }
+    // Dubias exits with 1 when individual samples fail but still prints a
+    // complete report; keeping it lets the UI show partial results.
+    if let Ok(value) = serde_json::from_slice::<Value>(&stdout) {
+        let batch = value.get("schema").and_then(Value::as_str) == Some("fpd-detection-batch-v1");
+        let report = if batch { value.get("results").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(Value::Null) } else { value };
+        if report.get("schema").and_then(Value::as_str) == Some("fpd-detection-v1") && report.get("rounds").is_some_and(Value::is_array) && report.get("analysis").is_some_and(Value::is_object) {
+            return Ok(report);
+        }
     }
-    Ok(report)
+    if !status.success() {
+        return Err(safe_error(&String::from_utf8_lossy(&stderr), &String::from_utf8_lossy(&stdout), upstream, status.code()));
+    }
+    Err("Dubias returned invalid JSON".into())
 }
 
 fn build_command(runner: PathBuf, script: PathBuf, upstream: &Upstream) -> Command {
@@ -168,8 +204,18 @@ fn build_command(runner: PathBuf, script: PathBuf, upstream: &Upstream) -> Comma
     command
 }
 
-fn safe_error(stderr: &str, upstream: &Upstream) -> String {
-    let mut text = stderr.lines().filter(|line| !line.trim().is_empty()).last().unwrap_or("Dubias check failed").to_owned();
+fn safe_error(stderr: &str, stdout: &str, upstream: &Upstream, code: Option<i32>) -> String {
+    let stdout_lines = stdout.lines().filter(|line| !line.trim_start().starts_with(['{', '[']));
+    let mut lines: Vec<_> = stderr.lines().chain(stdout_lines)
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("Use --help"))
+        .collect();
+    while lines.len() > 3 { lines.remove(0); }
+    let mut text = if lines.is_empty() {
+        code.map(|code| format!("Dubias завершился с кодом {code} без текста ошибки")).unwrap_or_else(|| "Dubias завершился без текста ошибки".into())
+    } else {
+        lines.join(" · ")
+    };
     for secret in std::iter::once(&upstream.api_key).chain(upstream.headers.values()) {
         if !secret.is_empty() { text = text.replace(secret, "[redacted]"); }
     }
@@ -314,9 +360,11 @@ fn bundled_dubias_script() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     #[cfg(unix)]
     #[tokio::test]
     async fn injected_script_returns_full_detection_report_without_network() {
+        let _env = ENV_LOCK.lock().await;
         use std::os::unix::fs::PermissionsExt;
         let directory = std::env::temp_dir().join(format!("pp-dubias-test-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -329,9 +377,34 @@ mod tests {
         std::env::set_var("PP_DUBIAS_SCRIPT", &script);
         let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
         let (_tx, mut rx) = tokio::sync::watch::channel(false);
-        let result = run_one(&upstream, &mut rx).await.unwrap();
+        let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
+        let result = run_one(&upstream, &mut rx, &mut item_rx).await.unwrap();
         assert_eq!(result["schema"], "fpd-detection-v1");
         assert!(result["rounds"].is_array());
+        std::env::remove_var("PP_DUBIAS_RUNNER");
+        std::env::remove_var("PP_DUBIAS_SCRIPT");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_report_with_round_errors_survives_exit_code_one() {
+        let _env = ENV_LOCK.lock().await;
+        use std::os::unix::fs::PermissionsExt;
+        let directory = std::env::temp_dir().join(format!("pp-dubias-partial-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let runner = directory.join("fake-node");
+        std::fs::write(&runner, "#!/bin/sh\nprintf '%s' '{\"schema\":\"fpd-detection-v1\",\"rounds\":[{\"error\":\"sample timeout\"}],\"analysis\":{\"decision\":\"partial\",\"results\":[]}}'\nexit 1\n").unwrap();
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = directory.join("fake-fpd.js");
+        std::fs::write(&script, "").unwrap();
+        std::env::set_var("PP_DUBIAS_RUNNER", &runner);
+        std::env::set_var("PP_DUBIAS_SCRIPT", &script);
+        let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
+        let (_tx, mut rx) = tokio::sync::watch::channel(false);
+        let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
+        let result = run_one(&upstream, &mut rx, &mut item_rx).await.unwrap();
+        assert_eq!(result["rounds"][0]["error"], "sample timeout");
         std::env::remove_var("PP_DUBIAS_RUNNER");
         std::env::remove_var("PP_DUBIAS_SCRIPT");
         std::fs::remove_dir_all(directory).unwrap();
@@ -340,9 +413,10 @@ mod tests {
     #[test]
     fn errors_redact_provider_credentials_and_headers() {
         let upstream = Upstream { name: "p".into(), base_url: "https://example.com/v1".into(), model: "m".into(), api_key: "secret-key".into(), headers: HashMap::from([("x-token".into(), "header-secret".into())]) };
-        let error = safe_error("request failed secret-key header-secret", &upstream);
+        let error = safe_error("request failed secret-key header-secret", "", &upstream, Some(1));
         assert!(!error.contains("secret-key"));
         assert!(!error.contains("header-secret"));
+        assert!(error.contains("request failed"));
     }
 
     #[test]

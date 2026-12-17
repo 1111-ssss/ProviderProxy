@@ -103,28 +103,29 @@ test("submit posts provider/model pairs and locks model controls until response"
   assert.equal($("check-run").disabled, true)
   assert.match($("check-model-list").innerHTML, /data-check-model="one" checked disabled/)
   assert.deepEqual(JSON.parse(calls[0][1].body), { models: [{ provider: "alpha", model: "one" }] })
-  resolveStart(response({ running: true, total: 1, completed: 0, results: [] }))
+  resolveStart(response({ running: true, total: 1, completed: 0, results: [{ provider: "alpha", model: "one", status: "running" }] }))
   await pending
   assert.equal($("check-run").disabled, true)
-  assert.equal($("check-cancel").hidden, false)
+  assert.match($("check-results").innerHTML, /data-check-cancel-provider="alpha"/)
   vm.runInContext('renderCheckRun({ running: false, total: 1, completed: 1, results: [] })', sandbox)
   assert.equal($("check-run").disabled, false)
 })
 
-test("cancel response is not treated as final; poll follows and renders final snapshot", async () => {
-  const final = { running: false, total: 1, completed: 1, results: [{ provider: "alpha", model: "m", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ analysis: { decision: "scored", prediction_name: "ModelX", probability: 0.82, results: [{ display_name: "ModelX", probability: 0.82 }, { display_name: "ModelY", probability: 0.11 }, { display_name: "ModelZ", probability: 0.07 }, { display_name: "noise", probability: 0.01 }] }, samples: [] }] } }] }
-  const { sandbox, $, calls } = harness({ providers: {}, api: async (url, options) => options?.method === "DELETE"
-    ? response({ running: true, total: 1, completed: 0, results: [] })
+test("cancels one running model and keeps polling the rest", async () => {
+  const final = { running: true, total: 2, completed: 1, results: [
+    { provider: "alpha", model: "m", status: "cancelled", error: "Check cancelled" },
+    { provider: "alpha", model: "other", status: "running" },
+  ] }
+  const { sandbox, $, calls } = harness({ providers: {}, api: async (url, options) => options?.method === "POST"
+    ? response(final)
     : response(final) })
-  vm.runInContext('renderCheckRun({ running: true, total: 1, completed: 0, results: [] })', sandbox)
-  await $("check-cancel").onclick()
-  assert.equal(calls[0][1].method, "DELETE")
-  assert.equal(calls[1][0], "/api/checks")
-  assert.equal($("check-results").innerHTML, "")
-  sandbox.finalSnapshot = final
-  vm.runInContext("renderCheckRun(finalSnapshot)", sandbox)
-  assert.match($("check-results").innerHTML, /ModelX · 82\.0% · ModelX 82\.0% · ModelY 11\.0% · ModelZ 7\.0%/)
-  assert.doesNotMatch($("check-results").innerHTML, /noise|predictions/)
+  vm.runInContext('renderCheckRun({ running: true, total: 2, completed: 0, results: [{ provider: "alpha", model: "m", status: "running" }, { provider: "alpha", model: "other", status: "queued" }] })', sandbox)
+  await sandbox.cancelCheckItem("alpha", "m")
+  assert.equal(calls[0][0], "/api/checks/cancel")
+  assert.deepEqual(JSON.parse(calls[0][1].body), { provider: "alpha", model: "m" })
+  assert.match($("check-results").innerHTML, /отменено/)
+  assert.match($("check-results").innerHTML, /data-check-cancel-model="other"/)
+  assert.equal(typeof sandbox.pendingPoll, "function")
 })
 
 test("renders top three report candidates, partial state, unscorable, not-model, and sample errors", () => {
@@ -143,11 +144,19 @@ test("renders top three report candidates, partial state, unscorable, not-model,
   sandbox.report = report
   vm.runInContext('renderCheckRun({ running: false, total: 1, completed: 1, results: [{ provider: "p", model: "m", status: "done", result: report }] })', sandbox)
   const html = $("check-results").innerHTML
-  assert.match(html, /частичный результат · First 70\.0% · Second 20\.0% · Third 10\.0%/)
+  assert.match(html, /частичный результат · ещё: First 70\.0% · Second 20\.0% · Third 10\.0%/)
   assert.match(html, /недостаточно образцов/)
   assert.match(html, /ответ не похож на языковую модель/)
   assert.match(html, /ошибка: timeout/)
   assert.doesNotMatch(html, /Hidden/)
+})
+
+test("the predicted model is not repeated in the candidate list", () => {
+  const { sandbox, $ } = harness({ providers: {} })
+  vm.runInContext(`renderCheckRun({ running: false, total: 1, completed: 1, results: [{ provider: "p", model: "m", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ analysis: { decision: "scored", prediction_name: "ModelX", probability: 0.998, results: [{ display_name: "ModelX", probability: 0.998 }, { display_name: "ModelY", probability: 0.001 }] } }] } }] })`, sandbox)
+  const html = $("check-results").innerHTML
+  assert.match(html, /ModelX · 99\.8% · ещё: ModelY 0\.1%/)
+  assert.doesNotMatch(html, /ModelX 99\.8% · ModelX/)
 })
 
 test("each selected model gets its own progress bar even when another fails", () => {

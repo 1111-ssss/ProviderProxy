@@ -15,6 +15,17 @@ pub(crate) async fn checks_cancel(State(state): State<AppState>, headers: Header
     Json(state.checks.snapshot()).into_response()
 }
 
+#[derive(Deserialize)]
+pub(crate) struct CheckCancelRequest { provider: String, model: String }
+
+pub(crate) async fn checks_cancel_one(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<CheckCancelRequest>) -> Response {
+    if !authorized(&state, &headers) { return json_error(StatusCode::UNAUTHORIZED, "bad proxy token"); }
+    if !state.checks.cancel_item(&body.provider, &body.model) {
+        return json_error(StatusCode::NOT_FOUND, "model check is not running");
+    }
+    Json(state.checks.snapshot()).into_response()
+}
+
 pub(crate) async fn checks_start(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<ChecksRequest>) -> Response {
     if !authorized(&state, &headers) { return json_error(StatusCode::UNAUTHORIZED, "bad proxy token"); }
     if body.models.is_empty() || body.models.len() > 500 { return json_error(StatusCode::BAD_REQUEST, "models must contain 1 to 500 provider/model pairs"); }

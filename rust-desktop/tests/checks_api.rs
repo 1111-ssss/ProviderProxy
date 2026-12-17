@@ -87,5 +87,17 @@ printf '%s' '{"schema":"fpd-detection-v1","rounds":[{}],"analysis":{"results":[]
     assert_eq!(proxy.checks().await["results"][0]["status"], "cancelled");
     let logs: Value = proxy.client.get(format!("{}/api/logs", proxy.url)).bearer_auth("check-token").send().await.unwrap().json().await.unwrap();
     assert!(logs["lines"].as_array().unwrap().iter().any(|line| line["line"].as_str().unwrap_or_default().contains("Dubias check cancelled: one/slow")));
+
+    let response = proxy.client.post(format!("{}/api/checks", proxy.url)).bearer_auth("check-token").json(&json!({"models":[{"provider":"one","model":"slow"},{"provider":"one","model":"fast"}]})).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    for _ in 0..100 { if proxy.checks().await["results"][0]["status"] == "running" { break; } tokio::time::sleep(Duration::from_millis(20)).await; }
+    let cancelled = proxy.client.post(format!("{}/api/checks/cancel", proxy.url)).bearer_auth("check-token").json(&json!({"provider":"one","model":"slow"})).send().await.unwrap();
+    assert_eq!(cancelled.status(), reqwest::StatusCode::OK);
+    for _ in 0..100 { if !proxy.checks().await["running"].as_bool().unwrap() { break; } tokio::time::sleep(Duration::from_millis(20)).await; }
+    let snapshot = proxy.checks().await;
+    assert_eq!(snapshot["results"][0]["status"], "cancelled");
+    assert_eq!(snapshot["results"][1]["status"], "done");
+    let missing = proxy.client.post(format!("{}/api/checks/cancel", proxy.url)).bearer_auth("check-token").json(&json!({"provider":"one","model":"missing"})).send().await.unwrap();
+    assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
     fs::remove_dir_all(dir).unwrap();
 }
