@@ -683,8 +683,9 @@ async function load() {
     const chainsChanged = removeImageModelsFromChains()
     if (chainsChanged) save()
     renderAll()
-    // The uptime tab may already be the open one; its script loads after this
-    // file, so the first draw happens here and not in tabs.js.
+    // The boot tab may already be the check tab, drawn before this config
+    // arrived; redraw it now that providers and models exist.
+    if (tab === "check") renderCheckPage()
     if (tab === "uptime" && typeof refreshUptimeTab === "function") refreshUptimeTab()
     applyTheme(appSettings().theme)
     debugLog("boot-ok", { providers: Object.keys(cfg.providers).length, chains: Object.keys(cfg.models).length })

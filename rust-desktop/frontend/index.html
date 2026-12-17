@@ -276,24 +276,34 @@
       <h2>Проверка моделей</h2>
       <button type="button" class="field-help" data-hint="Dubias проверяет выбранные модели напрямую у провайдера и определяет отпечаток модели." aria-label="Что проверяет вкладка «Проверка»">?</button>
     </div>
-    <div class="pm-providers-pane">
-      <div class="filter-bar"><label class="search-field"><span class="sr-only">Поиск провайдеров</span><input id="check-provider-filter" placeholder="Поиск провайдеров" autocomplete="off"><button id="check-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск провайдеров" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label></div>
-      <div id="check-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры для проверки"></div>
-    </div>
-    <div class="pm-splitter" aria-hidden="true"></div>
-    <div class="pm-models-pane">
-      <div id="check-provider-current" class="pm-current-line"></div>
-      <div class="filter-bar"><label class="search-field"><span class="sr-only">Поиск моделей</span><input id="check-model-filter" placeholder="Поиск моделей"><button id="check-model-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск моделей" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label></div>
-      <div id="check-model-list" class="check-model-list"></div>
-    </div>
-    <div id="check-results" class="check-results" aria-live="polite"></div>
-    <div class="check-toolbar">
-      <span id="check-progress-label" class="muted" hidden></span>
-      <div class="row">
-        <span id="check-selection-count" class="muted">Выбрано 0 · подключено 0</span>
-        <button type="button" id="check-clear-selection">Очистить выбор</button>
-        <button type="button" id="check-run" class="primary">Проверить</button>
+    <div id="check-selection-view" class="check-selection-view">
+      <div class="pm-providers-pane">
+        <div class="filter-bar"><label class="search-field"><span class="sr-only">Поиск провайдеров</span><input id="check-provider-filter" placeholder="Поиск провайдеров" autocomplete="off"><button id="check-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск провайдеров" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label></div>
+        <div id="check-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры для проверки"></div>
       </div>
+      <div class="pm-splitter" aria-hidden="true"></div>
+      <div class="pm-models-pane">
+        <div id="check-provider-current" class="pm-current-line"></div>
+        <div class="filter-bar"><label class="search-field"><span class="sr-only">Поиск моделей</span><input id="check-model-filter" placeholder="Поиск моделей"><button id="check-model-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск моделей" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label></div>
+        <div id="check-model-list" class="check-model-list"></div>
+      </div>
+      <div class="check-toolbar">
+        <div class="row">
+          <span id="check-selection-count" class="muted">Выбрано 0 · подключено 0</span>
+          <button type="button" id="check-clear-selection">Очистить выбор</button>
+          <button type="button" id="check-run" class="primary">Проверить</button>
+        </div>
+      </div>
+    </div>
+    <div id="check-results-view" class="check-results-view" hidden>
+      <div class="check-results-head">
+        <button type="button" id="check-back" class="check-back" aria-label="Назад к выбору моделей" data-tip="Назад"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
+        <div class="check-results-title">
+          <h2>Результаты проверки</h2>
+          <span id="check-progress-label" class="muted" hidden></span>
+        </div>
+      </div>
+      <div id="check-results" class="check-results" aria-live="polite"></div>
     </div>
   </section>
 

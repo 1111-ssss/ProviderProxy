@@ -99,5 +99,18 @@ printf '%s' '{"schema":"fpd-detection-v1","rounds":[{}],"analysis":{"results":[]
     assert_eq!(snapshot["results"][1]["status"], "done");
     let missing = proxy.client.post(format!("{}/api/checks/cancel", proxy.url)).bearer_auth("check-token").json(&json!({"provider":"one","model":"missing"})).send().await.unwrap();
     assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // Back on the results screen discards the snapshot, including a batch that
+    // is still running: its late writes must not bring the old cards back.
+    let response = proxy.client.post(format!("{}/api/checks", proxy.url)).bearer_auth("check-token").json(&json!({"models":[{"provider":"one","model":"slow"}]})).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    for _ in 0..100 { if proxy.checks().await["results"][0]["status"] == "running" { break; } tokio::time::sleep(Duration::from_millis(20)).await; }
+    let cleared = proxy.client.post(format!("{}/api/checks/clear", proxy.url)).bearer_auth("check-token").send().await.unwrap();
+    assert_eq!(cleared.status(), reqwest::StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let snapshot = proxy.checks().await;
+    assert_eq!(snapshot["running"], false);
+    assert_eq!(snapshot["total"], 0);
+    assert_eq!(snapshot["results"].as_array().unwrap().len(), 0);
     fs::remove_dir_all(dir).unwrap();
 }

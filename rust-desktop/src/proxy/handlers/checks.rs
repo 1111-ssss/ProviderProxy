@@ -15,6 +15,14 @@ pub(crate) async fn checks_cancel(State(state): State<AppState>, headers: Header
     Json(state.checks.snapshot()).into_response()
 }
 
+/// Discards the last run. The back button uses it so returning to the check tab
+/// starts from a clean selection instead of the previous results.
+pub(crate) async fn checks_clear(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !authorized(&state, &headers) { return json_error(StatusCode::UNAUTHORIZED, "bad proxy token"); }
+    state.checks.clear();
+    Json(state.checks.snapshot()).into_response()
+}
+
 #[derive(Deserialize)]
 pub(crate) struct CheckCancelRequest { provider: String, model: String }
 

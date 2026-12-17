@@ -265,6 +265,7 @@ fn router(state: AppState) -> Router {
         )
         .route("/api/checks", get(handlers::checks_get).post(handlers::checks_start).delete(handlers::checks_cancel))
         .route("/api/checks/cancel", post(handlers::checks_cancel_one))
+        .route("/api/checks/clear", post(handlers::checks_clear))
         .route("/api/uptime/run", post(handlers::run_uptime))
         .route("/api/uptime/answers", get(handlers::get_uptime_answers))
         .route("/api/uptime/bars", post(handlers::put_uptime_bars))
