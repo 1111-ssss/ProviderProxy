@@ -426,6 +426,7 @@ function renderSettings() {
   $("s-logs-reversed").checked = settings.logsReversed
   $("s-uptime-refresh").value = settings.uptimeRefreshMinutes
   $("s-uptime-chain-average").checked = settings.uptimeChainAverage
+  $("s-check-concurrency").value = settings.checkConcurrency
   $("s-auto-update").checked = settings.autoUpdate
   $("s-auto-restart").checked = settings.autoRestart
   $("s-auto-restart").disabled = !settings.autoUpdate
@@ -754,8 +755,8 @@ function openModelSettings(provider, id) {
   // The stored `image` flag is the manual override; absent means "auto". The
   // select shows the type the model actually has, so an auto-detected image
   // model is not presented as "определять автоматически".
-  $("dms-kind").value = isImageModel(provider, id) ? "image" : "chat"
-  $("dms-kind-auto").hidden = info.image === true || info.image === false
+  $("dms-kind").value = isImageModel(provider, id) ? "image" : isVideoModel(provider, id) ? "video" : "chat"
+  $("dms-kind-auto").hidden = info.kindManual === "image" || info.kindManual === "video" || info.kindManual === "chat" || info.image === false || info.video === true
   $("dms-context").value = values.manual ? String(values.manual) : ""
   $("dms-context").max = values.provider ? String(values.provider) : ""
   $("dms-context-reset").hidden = !values.manual
@@ -779,10 +780,11 @@ dlgModelSettings.addEventListener("close", () => {
   if (!providerConfig) return
   const raw = $("dms-context").value.trim()
   const info = { ...(providerConfig.modelInfo?.[id] ?? {}) }
-  // Manual type override: true/false is stored; the auto hint only hides/shows.
   const kind = $("dms-kind").value
-  if (kind === "image") info.image = true
-  else if (kind === "chat") info.image = false
+  info.kindManual = kind
+  if (kind === "image") { info.image = true; delete info.video }
+  else if (kind === "video") { info.video = true; delete info.image }
+  else { info.image = false; info.video = false }
   const maxContext = Number(info.providerContextLength)
   if (raw) {
     const context = Number(raw)
@@ -898,7 +900,7 @@ function renderAgentModelPanel() {
     const ids = directModelIds(provider, def).filter((id) => !query || `${provider}/${id}`.toLowerCase().includes(query))
     if (!ids.length) continue
     groups.push(`<div class="agent-pick-group"><h4>${esc(provider)}</h4>${ids
-      .map((id) => agentPickCard(`model:${provider}/${id}`, id, `${availabilityBadge(provider, id)}${isImageModel(provider, id) ? imageIcon() : ""}${contextBadge(provider, id)}`))
+      .map((id) => agentPickCard(`model:${provider}/${id}`, id, `${availabilityBadge(provider, id)}${modelKindIcon(provider, id)}${contextBadge(provider, id)}`))
       .join("")}</div>`)
   }
   const box = $("agent-model-list")
@@ -1090,11 +1092,8 @@ function renderSkillsDialog() {
   }
   box.innerHTML = shown
     .map((skill) => {
-      // The card clamps the description to two lines; a long one stays
-      // readable through the shared hint on hover.
       const description = skill.description ?? ""
-      const tip = description.length > 140 ? ` data-tip="${esc(description)}"` : ""
-      return `<button type="button" class="skill-card" data-skill-folder="${esc(skill.folder ?? "")}"><span class="skill-card-head"><span><h4>${esc(skill.name)}</h4>${description ? `<p${tip}>${esc(description)}</p>` : ""}</span></span><span class="skill-path">${esc(skill.path)}</span></button>`
+      return `<button type="button" class="skill-card" data-skill-folder="${esc(skill.folder ?? "")}"><span class="skill-card-head"><span><h4>${esc(skill.name)}</h4>${description ? `<p>${esc(description)}</p>` : ""}</span></span><span class="skill-path">${esc(skill.path)}</span></button>`
     })
     .join("")
   for (const card of box.querySelectorAll("[data-skill-folder]")) {
@@ -1376,6 +1375,7 @@ const SETTINGS_RESET_DEFAULTS = {
   "s-session-gap": "300",
   "s-pending-buffer": "8388608",
   "s-uptime-refresh": "10",
+  "s-check-concurrency": "3",
 }
 function syncResetVisibility() {
   document.querySelectorAll("[data-reset]").forEach((button) => {
@@ -1408,8 +1408,10 @@ document.querySelectorAll("[data-reset]").forEach((button) => {
     else if (id === "s-retry-forever") delete cfg.retryForever
     else if (id === "s-pending-buffer") delete cfg.pendingBufferBytes
     else if (id === "s-uptime-refresh") delete appSettings().uptimeRefreshMinutes
+    else if (id === "s-check-concurrency") delete appSettings().checkConcurrency
     if (id === "s-retry-forever") $(id).checked = false
     else if (id === "s-pending-buffer") $(id).value = "8388608"
+    else if (id === "s-check-concurrency") $(id).value = "3"
     renderSettings()
     if (id === "oc-path" || id === "oc-provider") renderOpenCode()
     save()
@@ -1448,6 +1450,11 @@ $("s-uptime-refresh").onchange = (e) => {
   const minutes = Math.min(1440, Math.max(0, Math.round(Number(e.target.value) || 0)))
   appSettings().uptimeRefreshMinutes = minutes
   e.target.value = minutes
+  save()
+}
+$("s-check-concurrency").onchange = (e) => {
+  appSettings().checkConcurrency = Math.min(12, Math.max(1, Math.round(Number(e.target.value) || 3)))
+  e.target.value = appSettings().checkConcurrency
   save()
 }
 $("s-retry-forever").onchange = (e) => {

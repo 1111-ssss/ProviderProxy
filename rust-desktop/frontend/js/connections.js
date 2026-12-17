@@ -275,6 +275,7 @@ $("pm-filter-menu").onclick = () => {
     { label: "Не выбранные", toggle: true, stayOpen: true, checked: pmFilters.has("unselected"), action: () => togglePmFilter("unselected") },
     { label: "Чат", toggle: true, stayOpen: true, checked: pmFilters.has("chat"), action: () => togglePmFilter("chat") },
     { label: "Изображения", toggle: true, stayOpen: true, checked: pmFilters.has("image"), action: () => togglePmFilter("image") },
+    { label: "Видео", toggle: true, stayOpen: true, checked: pmFilters.has("video"), action: () => togglePmFilter("video") },
   ])
 }
 $("pm-filter").oninput = (e) => {
@@ -386,7 +387,7 @@ function removeImageModelsFromChains() {
   let changed = false
   for (const def of Object.values(cfg.models ?? {})) {
     const before = def.upstreams?.length ?? 0
-    def.upstreams = (def.upstreams ?? []).filter((upstream) => !isImageModel(upstream.provider, upstream.model))
+    def.upstreams = (def.upstreams ?? []).filter((upstream) => !isImageModel(upstream.provider, upstream.model) && !isVideoModel(upstream.provider, upstream.model))
     changed ||= def.upstreams.length !== before
   }
   return changed
@@ -403,8 +404,10 @@ function renderPmList() {
   const shown = pmState.ids.filter((id) => {
     if (!id.toLowerCase().includes(ft)) return false
     // Picking both boxes of a pair means "either", i.e. no restriction.
-    if (pmFilters.has("image") && !pmFilters.has("chat") && !isImageModel(pmState.provider, id)) return false
-    if (pmFilters.has("chat") && !pmFilters.has("image") && isImageModel(pmState.provider, id)) return false
+    const kinds = ["chat", "image", "video"].filter((kind) => pmFilters.has(kind))
+    if (kinds.length && kinds.length < 3 && !kinds.some((kind) => kind === "chat"
+      ? !isImageModel(pmState.provider, id) && !isVideoModel(pmState.provider, id)
+      : kind === "image" ? isImageModel(pmState.provider, id) : isVideoModel(pmState.provider, id))) return false
     if (pmFilters.has("selected") && !pmFilters.has("unselected") && !saved.includes(id)) return false
     if (pmFilters.has("unselected") && !pmFilters.has("selected") && saved.includes(id)) return false
     return true

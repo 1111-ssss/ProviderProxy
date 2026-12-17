@@ -338,7 +338,7 @@ test("every picker theme has its own palette in the stylesheet", () => {
 
 test("a manual model type overrides the image heuristic", () => {
   // isImageModel must respect the explicit flag from the model dialog.
-  const source = scripts.slice(scripts.indexOf("const isImageModel = (provider, id) => {"), scripts.indexOf("const directModelIds ="))
+  const source = scripts.slice(scripts.indexOf("const modelDetails ="), scripts.indexOf("const formatContext"))
   const sandbox = {}
   vm.createContext(sandbox)
   vm.runInContext(
@@ -347,9 +347,12 @@ test("a manual model type overrides the image heuristic", () => {
         forced: { image: true },
         plain:  { image: false, type: "image" },
         chatAuto: { image: true, endpoints: ["chat/completions", "messages", "responses"] },
-        imageAuto: { image: true, endpoints: ["images/generations"] }
+        imageAuto: { type: "image", endpoints: ["images/generations"] },
+        videoKind: { kind: "video" },
+        chatOverride: { kindManual: "chat", kind: "video", video: false },
+        imageOverride: { kindManual: "image", kind: "video", image: true },
+        videoOverride: { kindManual: "video", type: "chat", video: true }
      } } } }
-     const modelDetails = (provider, id) => cfg.providers[provider]?.modelInfo?.[id] ?? null
      ${source}
      this.result = {
        forced: isImageModel("p", "forced"),
@@ -841,8 +844,7 @@ test("model cards put the not-found badge before the image icon and context", ()
   const source = shared.slice(shared.indexOf("function modelCardsHtml"), shared.indexOf("/// Provider buttons"))
   const sandbox = {
     esc: (value) => String(value ?? ""),
-    isImageModel: (_, id) => id === "img",
-    imageIcon: () => "[IMAGE]",
+    modelKindIcon: () => "[IMAGE]",
     contextBadge: () => "[CTX]",
     availabilityBadge: () => "[MISSING]",
   }
@@ -1414,6 +1416,7 @@ test("the uptime tab sorts by uptime, folds providers and drops models without d
     appSettings: () => ({ uptimeChainAverage: false }),
     directModelIds: (provider) => sandbox.cfg.opencodeModels[provider]?.models ?? [],
     isImageModel: () => false,
+    isVideoModel: () => false,
     fmtUptimeMs: (v) => `${v} мс`,
     $: node,
     dlgUptime: { addEventListener() {} },

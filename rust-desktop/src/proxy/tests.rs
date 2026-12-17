@@ -340,6 +340,7 @@ pub(crate) fn test_state_with_config(config: Value) -> AppState {
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
         port: 0,
     }
@@ -372,6 +373,7 @@ fn hourly_buckets_survive_the_day_rollover() {
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
         port: 0,
     };
@@ -449,6 +451,7 @@ fn lifetime_totals_outlive_the_seven_day_window() {
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
         port: 0,
     };
@@ -495,6 +498,7 @@ fn uptime_keeps_a_rolling_day_and_survives_a_restart() {
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
         port: 0,
     };

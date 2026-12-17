@@ -253,6 +253,7 @@ pub(crate) struct AppState {
     /// terminal poll arrives; the timestamp lets new tasks prune the ones whose
     /// tab was closed before that.
     pub(crate) image_tasks: Arc<Mutex<HashMap<String, (String, Instant)>>>,
+    pub(crate) checks: Arc<super::checks::CheckManager>,
     pub(crate) client: reqwest::Client,
     pub(crate) port: u16,
 }

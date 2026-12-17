@@ -149,6 +149,11 @@ pub(crate) async fn put_config(
             "config must be an object with a models object",
         );
     }
+    if let Some(value) = body.get("appSettings").and_then(|s| s.get("checkConcurrency")) {
+        if !value.as_u64().is_some_and(|n| (1..=12).contains(&n)) {
+            return json_error(StatusCode::BAD_REQUEST, "appSettings.checkConcurrency must be an integer from 1 to 12");
+        }
+    }
     let previous = state.config.read().unwrap().clone();
     let merged = merge_config_secrets(&body, &previous);
     let old_port = previous.get("port").and_then(Value::as_u64).unwrap_or(8787) as u16;

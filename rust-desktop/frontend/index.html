@@ -56,7 +56,8 @@
       <div class="tab-group" role="group" aria-label="Инструменты">
         <button class="tab-group-toggle" type="button" data-group="tools" aria-expanded="true"><span>Инструменты</span></button>
         <div class="tab-group-tabs">
-          <button data-tab="images"><span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></span><span class="tab-label">Изображения</span></button>
+          <button data-tab="images"><span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg></span><span class="tab-label">Медиа</span></button>
+          <button data-tab="check"><span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/><path d="M12 3v2m9 7h-2M5 12H3m9 9v-2"/></svg></span><span class="tab-label">Проверка</span></button>
         </div>
       </div>
       <div class="tab-group" role="group" aria-label="Информация">
@@ -206,8 +207,8 @@
 
   <section data-tab="images">
     <div class="section-head">
-      <h2>Изображения</h2>
-      <button type="button" class="field-help" data-hint="Использование image моделей для генерации изображений." aria-label="Что на вкладке «Изображения»">?</button>
+      <h2>Медиа</h2>
+      <button type="button" class="field-help" data-hint="Генерация изображений. Модели видео отмечены отдельной иконкой на вкладке «Подключения»." aria-label="Что на вкладке «Медиа»">?</button>
     </div>
     <div class="provider-picker">
       <div class="filter-bar">
@@ -231,7 +232,9 @@
         <label>Промпт
           <textarea id="ig-prompt" required placeholder="Например: футуристический киберпанк-город ночью, кинематографичный свет"></textarea>
         </label>
-        <div class="row">
+        <details class="dialog-more media-advanced">
+          <summary><svg class="dialog-more-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg><span>Дополнительно</span></summary>
+          <div class="row">
           <label>Соотношение сторон
             <select id="ig-ratio">
               <option value="square">square</option>
@@ -242,7 +245,8 @@
           <label><span class="image-field-heading">Размер <span class="muted">(необязательно)</span></span>
             <input id="ig-size" placeholder="1024x768">
           </label>
-        </div>
+          </div>
+        </details>
         <label class="image-file-row"><span class="image-field-heading">Файл-референс <span class="muted">(необязательно, загрузится как base64)</span></span>
           <input id="ig-image-file" type="file" accept="image/*">
           <span id="ig-image-file-name" class="image-reference-name"></span>
@@ -265,6 +269,37 @@
         <div id="ig-preview" class="image-preview"><div class="image-empty">Здесь появится готовое изображение.</div></div>
       </article>
     </div>
+  </section>
+
+  <section data-tab="check">
+    <div class="section-head">
+      <h2>Проверка моделей</h2>
+      <button type="button" class="field-help" data-hint="Dubias проверяет выбранные модели напрямую у провайдера и определяет отпечаток модели." aria-label="Что проверяет вкладка «Проверка»">?</button>
+    </div>
+    <div class="check-toolbar">
+      <div class="row">
+        <span id="check-selection-count" class="muted">Выбрано 0 · подключено 0</span>
+        <button type="button" id="check-clear-selection">Очистить выбор</button>
+        <button type="button" id="check-run" class="primary">Проверить</button>
+      </div>
+      <div class="check-progress" id="check-progress" hidden>
+        <div class="check-progress-track" id="check-progress-track" role="progressbar" aria-label="Прогресс проверки" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="check-progress-fill"></span></div>
+        <span id="check-progress-label" class="muted">ожидание</span>
+        <button type="button" id="check-cancel">Отменить</button>
+      </div>
+    </div>
+    <div class="pm-providers-pane">
+      <div class="filter-bar"><label class="search-field"><span class="sr-only">Поиск провайдеров</span><input id="check-provider-filter" placeholder="Поиск провайдеров" autocomplete="off"><button id="check-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск провайдеров" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label></div>
+      <div id="check-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры для проверки"></div>
+    </div>
+    <div class="pm-splitter" aria-hidden="true"></div>
+    <div class="pm-models-pane">
+      <div id="check-provider-current" class="pm-current-line"></div>
+      <label class="check-select-all"><input id="check-model-select-all" type="checkbox"><span>Выбрать все модели провайдера</span></label>
+      <div class="filter-bar"><label class="search-field"><span class="sr-only">Поиск моделей</span><input id="check-model-filter" placeholder="Поиск моделей"><button id="check-model-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск моделей" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label></div>
+      <div id="check-model-list" class="check-model-list"></div>
+    </div>
+    <div id="check-results" class="check-results" aria-live="polite"></div>
   </section>
 
   <section data-tab="logs">
@@ -581,6 +616,18 @@
           </div>
         </div>
         <div class="settings-block wide">
+          <h3>Проверка моделей</h3>
+          <p>Количество одновременных запросов при проверке отпечатка модели.</p>
+          <div class="settings-grid">
+            <label for="s-check-concurrency">
+              <span class="field-label">Проверять одновременно
+                <button type="button" class="field-help" data-hint="Проверки одного провайдера всегда идут по очереди. Здесь задаётся число разных провайдеров, проверяемых параллельно." aria-label="Что значит «Проверять одновременно»">?</button>
+              </span>
+                    <span class="reset-input"><input id="s-check-concurrency" type="number" min="1" max="12" step="1" inputmode="numeric"><button type="button" class="field-reset" data-reset="s-check-concurrency" aria-label="Сбросить параллельность проверок" data-tip="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button></span>
+            </label>
+          </div>
+        </div>
+        <div class="settings-block wide">
           <h3>Импорт и экспорт конфигурации</h3>
           <p>JSON-файл для переноса настроек. Секреты входят в экспорт только если включён этот пункт.</p>
           <div class="settings-grid">
@@ -764,6 +811,7 @@
         <select id="dms-kind">
           <option value="chat">Обычная (chat)</option>
           <option value="image">Изображения (image)</option>
+          <option value="video">Видео (video)</option>
         </select>
         <small id="dms-kind-auto" class="muted" hidden>определяется автоматически</small>
       </label>
@@ -1079,6 +1127,7 @@
 <script src="/js/connections.js"></script>
 <script src="/js/shared.js"></script>
 <script src="/js/images.js"></script>
+<script src="/js/checks.js"></script>
 <script src="/js/tabs.js"></script>
 <script src="/js/logs.js"></script>
 <script src="/js/usage.js"></script>

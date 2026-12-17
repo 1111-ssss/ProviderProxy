@@ -6,7 +6,7 @@ function modelCardsHtml(provider, ids, { checked = () => false, disabled = false
   return `<div class="pm-grid">${ids.map((id) => `<div class="provider-model-card">
     <label class="provider-model-card-main">
       <input type="checkbox" data-id="${esc(id)}" ${checked(id) ? "checked" : ""}${disabled ? " disabled" : ""}>
-      <span class="provider-model-card-body"><code data-tip="${esc(id)}">${esc(id)}</code><span class="provider-model-card-meta">${availabilityBadge(provider, id)}${isImageModel(provider, id) ? imageIcon() : ""}${contextBadge(provider, id)}</span></span>
+      <span class="provider-model-card-body"><code data-tip="${esc(id)}">${esc(id)}</code><span class="provider-model-card-meta">${availabilityBadge(provider, id)}${modelKindIcon(provider, id)}${contextBadge(provider, id)}</span></span>
     </label>${settings ? `<button type="button" class="model-settings-button" data-model-settings="${esc(id)}" aria-label="Параметры модели ${esc(id)}" data-tip="Параметры модели">⋮</button>` : ""}
   </div>`).join("")}</div>`
 }

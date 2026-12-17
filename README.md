@@ -163,7 +163,10 @@ Linux — файл `$XDG_CONFIG_HOME/autostart/provider-proxy.desktop`.
 или `.desktop` в `~/.local/share/applications` на Linux.
 
 Workflow `.github/workflows/release.yml` собирает и публикует неподписанные ZIP с portable-
-бинарниками Linux и Windows. Для этого ключ подписи не нужен.
+бинарниками Linux и Windows. ZIP включает приложение, Node.js, Dubias и лицензии; автообновление
+обновляет sidecar-файлы вместе с приложением. Tauri-пакеты и обычные сборки `release.sh` /
+`build-linux.sh` не включают sidecar-файлы. Для ZIP-релиза используйте `build-release.sh` или
+GitHub Actions; ключ подписи не нужен.
 
 Релиз создаётся пушем тега версии, например:
 
@@ -437,6 +440,12 @@ cd .. && node --test frontend.test.mjs   # логика фронтенда (вы
 Каждый upstream обязан давать `POST {baseURL}/chat/completions`. Это умеют: OpenAI, OpenRouter,
 Anthropic (`https://api.anthropic.com/v1`), Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`),
 DeepSeek, Groq, Together, vLLM, Ollama (`http://127.0.0.1:11434/v1`) и т.д.
+
+## Проверка моделей
+
+На вкладке «Проверка» можно запустить Dubias для выбранных provider/model пар. Прокси отправляет запросы напрямую на `baseURL` провайдера, передаёт его API-ключ и дополнительные заголовки, а результат сохраняет вместе с раундами и анализом. Состояние и ошибки доступны через `GET /api/checks`; запуск и отмена используют `POST` и `DELETE` на том же endpoint. Эти маршруты требуют `authToken`, если он настроен. Одновременно выполняется ограниченное число провайдеров; модели одного провайдера проверяются последовательно. Отмена завершает дочерний процесс. Первое использование может загрузить пакет `lmfpd` из npm; после успешной загрузки последняя копия кэшируется локально, а при недоступной сети используется последняя рабочая копия или встроенный пакет.
+
+Портативные релизные ZIP включают Node.js, Dubias и соответствующие лицензии. Для офлайн-тестов доступны `PP_DUBIAS_RUNNER`, `PP_DUBIAS_SCRIPT` и `PP_DISABLE_UPDATES=1`, позволяющие подменить runtime и команду или отключить загрузку обновлённого пакета.
 
 ## Скрипт аптайма провайдера
 

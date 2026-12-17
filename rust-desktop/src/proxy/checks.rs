@@ -1,0 +1,365 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Duration};
+use tokio::process::Command;
+
+use super::{routing::{map_headers, string_field, subst}, types::{AppState, Upstream}};
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct CheckPair { pub provider: String, pub model: String }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CheckItem {
+    pub provider: String,
+    pub model: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct CheckSnapshot {
+    pub running: bool,
+    pub total: usize,
+    pub completed: usize,
+    pub results: Vec<CheckItem>,
+}
+
+#[derive(Default)]
+struct Inner { snapshot: CheckSnapshot, cancel: Option<tokio::sync::watch::Sender<bool>> }
+
+impl Default for CheckSnapshot {
+    fn default() -> Self { Self { running: false, total: 0, completed: 0, results: vec![] } }
+}
+
+#[derive(Default)]
+pub(crate) struct CheckManager { inner: Mutex<Inner> }
+
+impl CheckManager {
+    pub(crate) fn snapshot(&self) -> CheckSnapshot { self.inner.lock().unwrap().snapshot.clone() }
+    pub(crate) fn cancel(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        if let Some(cancel) = &inner.cancel { let _ = cancel.send(true); true } else { false }
+    }
+    pub(crate) fn start(self: &Arc<Self>, state: AppState, config: Value, pairs: Vec<CheckPair>, concurrency: usize) -> Result<CheckSnapshot, &'static str> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.snapshot.running { return Err("A check batch is already running"); }
+        inner.snapshot = CheckSnapshot {
+            running: true, total: pairs.len(), completed: 0,
+            results: pairs.iter().map(|p| CheckItem { provider: p.provider.clone(), model: p.model.clone(), status: "queued".into(), result: None, error: None }).collect(),
+        };
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        inner.cancel = Some(tx);
+        let manager = self.clone();
+        let snapshot = inner.snapshot.clone();
+        tokio::spawn(async move { manager.run(state, config, pairs, concurrency, rx).await; });
+        Ok(snapshot)
+    }
+    async fn run(self: Arc<Self>, state: AppState, config: Value, pairs: Vec<CheckPair>, concurrency: usize, mut cancel: tokio::sync::watch::Receiver<bool>) {
+        use futures_util::stream::{FuturesUnordered, StreamExt};
+        use tokio::task::JoinHandle;
+        let providers = config.get("providers").and_then(Value::as_object);
+        let work: Vec<(usize, Upstream)> = pairs.iter().enumerate().filter_map(|(i,p)| {
+            let provider = providers?.get(&p.provider)?;
+            let Some(base_url) = string_field(provider, "baseURL") else { self.mark(i, "error", None, Some("Provider has no base URL".into())); return None; };
+            Some((i, Upstream { name: p.provider.clone(), base_url:base_url.trim_end_matches('/').to_owned(), model:p.model.clone(), api_key:subst(&string_field(provider,"apiKey").unwrap_or_default()), headers:map_headers(provider.get("headers")) }))
+        }).collect();
+        let mut groups: HashMap<String, Vec<(usize, Upstream)>> = HashMap::new();
+        for (i, upstream) in work { groups.entry(upstream.name.clone()).or_default().push((i, upstream)); }
+        let mut groups: Vec<_> = groups.into_values().collect();
+        groups.sort_by_key(|g| g.first().map(|v| v.0).unwrap_or(usize::MAX));
+        let mut groups = groups.into_iter();
+        let mut running: FuturesUnordered<JoinHandle<()>> = FuturesUnordered::new();
+        loop {
+            while running.len() < concurrency && !*cancel.borrow() {
+                let Some(group) = groups.next() else { break };
+                let manager = self.clone(); let mut token = cancel.clone(); let state = state.clone();
+                running.push(tokio::spawn(async move {
+                    for (index, upstream) in group {
+                        if *token.borrow() { break; }
+                        manager.mark(index, "running", None, None);
+                        super::metrics::push_log(&state, format!("Dubias check started: {}/{}", upstream.name, upstream.model));
+                        let outcome = run_one(&upstream, &mut token).await;
+                        let (status, result, error) = match outcome {
+                            Ok(value) => ("done", Some(value), None),
+                            Err(error) if error == "Check cancelled" => ("cancelled", None, Some(error)),
+                            Err(error) => ("error", None, Some(error)),
+                        };
+                        manager.mark(index, status, result, error.clone());
+                        super::metrics::push_log(&state, format!("Dubias check {}: {}/{}{}", status, upstream.name, upstream.model, error.map(|e| format!(" ({e})")).unwrap_or_default()));
+                        if status == "cancelled" { break; }
+                    }
+                }));
+            }
+            if running.is_empty() { break; }
+            tokio::select! { _ = cancel.changed() => {}, _ = running.next() => {} }
+        }
+        let cancelled = *cancel.borrow();
+        let mut inner = self.inner.lock().unwrap();
+        for item in &mut inner.snapshot.results {
+            if item.status == "queued" || (cancelled && item.status == "running") {
+                if item.status == "queued" { super::metrics::push_log(&state, format!("Dubias check cancelled: {}/{}", item.provider, item.model)); }
+                item.status = "cancelled".into(); item.error = Some("Check cancelled".into()); item.result = None;
+            }
+        }
+        inner.snapshot.completed = inner.snapshot.results.iter().filter(|i| matches!(i.status.as_str(), "done" | "error" | "cancelled")).count();
+        inner.snapshot.running = false;
+        inner.cancel = None;
+        super::metrics::push_log(&state, format!("Dubias check batch finished: {}/{} models completed, {} errors{}", inner.snapshot.completed, inner.snapshot.total, inner.snapshot.results.iter().filter(|i| i.status == "error").count(), if cancelled { " (cancelled)" } else { "" }));
+    }
+    fn mark(&self, index: usize, status: &str, result: Option<Value>, error: Option<String>) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(item) = inner.snapshot.results.get_mut(index) { item.status=status.into(); item.result=result; item.error=error; }
+        inner.snapshot.completed = inner.snapshot.results.iter().filter(|i| matches!(i.status.as_str(), "done" | "error" | "cancelled")).count();
+    }
+}
+
+async fn run_one(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<bool>) -> Result<Value, String> {
+    if *cancel.borrow() { return Err("Check cancelled".into()); }
+    let runner = runner_path()?;
+    let script = latest_dubias_script().await?;
+    if *cancel.borrow() { return Err("Check cancelled".into()); }
+    let mut command = build_command(runner, script, upstream);
+    // Dubias targets the upstream URL directly and never receives a proxy alias.
+    let mut child = command.kill_on_drop(true).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|_| "Bundled Dubias runtime is unavailable".to_string())?;
+    let stdout = child.stdout.take().ok_or("Dubias stdout unavailable")?;
+    let stderr = child.stderr.take().ok_or("Dubias stderr unavailable")?;
+    let stdout_task = tokio::spawn(async move { let mut bytes = Vec::new(); use tokio::io::AsyncReadExt; let _ = stdout.take(8 * 1024 * 1024).read_to_end(&mut bytes).await; bytes });
+    let stderr_task = tokio::spawn(async move { let mut bytes = Vec::new(); use tokio::io::AsyncReadExt; let _ = stderr.take(64 * 1024).read_to_end(&mut bytes).await; bytes });
+    let status = tokio::select! {
+        biased;
+        _ = cancel.changed() => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err("Check cancelled".into());
+        }
+        status = tokio::time::timeout(Duration::from_secs(600), child.wait()) => status.map_err(|_| "Dubias check timed out".to_string())?.map_err(|_| "Dubias check process failed".to_string())?,
+    };
+    let stdout = stdout_task.await.map_err(|_| "Dubias output read failed".to_string())?;
+    let stderr = stderr_task.await.map_err(|_| "Dubias error read failed".to_string())?;
+    if !status.success() { return Err(safe_error(&String::from_utf8_lossy(&stderr), upstream)); }
+    let value: Value = serde_json::from_slice(&stdout).map_err(|_| "Dubias returned invalid JSON".to_string())?;
+    let batch = value.get("schema").and_then(Value::as_str) == Some("fpd-detection-batch-v1");
+    let report = if batch { value.get("results").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(Value::Null) } else { value };
+    if report.get("schema").and_then(Value::as_str) != Some("fpd-detection-v1") || !report.get("rounds").is_some_and(Value::is_array) || !report.get("analysis").is_some_and(Value::is_object) {
+        return Err("Dubias returned an incomplete detection report".into());
+    }
+    Ok(report)
+}
+
+fn build_command(runner: PathBuf, script: PathBuf, upstream: &Upstream) -> Command {
+    let mut command = Command::new(runner);
+    use base64::Engine;
+    let preload = base64::engine::general_purpose::STANDARD.encode(include_str!("../../vendor/dubias/headers.mjs"));
+    if !cfg!(debug_assertions) { command.arg("--import").arg(format!("data:text/javascript;base64,{preload}")); }
+    #[cfg(debug_assertions)] command.arg("--import").arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/dubias/headers.mjs"));
+    command.env("PP_DUBIAS_HEADERS", serde_json::to_string(&upstream.headers).unwrap());
+    command.env("PP_DUBIAS_BASE_URL", &upstream.base_url);
+    command.env("API_KEY", &upstream.api_key);
+    command.arg(script).arg("-b").arg(&upstream.base_url).arg("-a").arg("cc").arg("-m").arg(&upstream.model).arg("--count").arg("3").arg("-p").arg("1").arg("-n").arg("1").arg("--json").arg("--no-update-check").arg("--timeout").arg("180");
+    command.env("FPD_NO_UPDATE_CHECK", "1");
+    #[cfg(debug_assertions)] command.current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/dubias"));
+    for (key, value) in &upstream.headers {
+        command.env(format!("PP_DUBIAS_HEADER_{}", key.to_ascii_uppercase().replace('-', "_")), value);
+    }
+    command
+}
+
+fn safe_error(stderr: &str, upstream: &Upstream) -> String {
+    let mut text = stderr.lines().filter(|line| !line.trim().is_empty()).last().unwrap_or("Dubias check failed").to_owned();
+    for secret in std::iter::once(&upstream.api_key).chain(upstream.headers.values()) {
+        if !secret.is_empty() { text = text.replace(secret, "[redacted]"); }
+    }
+    text.chars().take(500).collect()
+}
+
+fn runner_path() -> Result<PathBuf,String> {
+    if let Ok(path) = std::env::var("PP_DUBIAS_RUNNER") { return Ok(path.into()); }
+    let exe = std::env::current_exe().map_err(|_| "Cannot locate application".to_string())?;
+    let name = if cfg!(windows) { "node.exe" } else { "node" };
+    let bundled = exe.parent().unwrap_or(std::path::Path::new(".")).join("dubias-runtime").join(name);
+    if bundled.exists() { return Ok(bundled); }
+    #[cfg(debug_assertions)]
+    { Ok(PathBuf::from("node")) }
+    #[cfg(not(debug_assertions))]
+    { Err("Bundled Dubias runtime is unavailable".into()) }
+}
+async fn latest_dubias_script() -> Result<PathBuf, String> {
+    if let Ok(path) = std::env::var("PP_DUBIAS_SCRIPT") { return Ok(path.into()); }
+    static UPDATE: tokio::sync::Mutex<Option<(std::time::Instant, PathBuf)>> = tokio::sync::Mutex::const_new(None);
+    let mut update = UPDATE.lock().await;
+    if let Some((checked, path)) = update.as_ref() {
+        if checked.elapsed() < Duration::from_secs(6 * 3600) { return Ok(path.clone()); }
+    }
+    let path = update_dubias().await;
+    *update = Some((std::time::Instant::now(), path.clone()));
+    Ok(path)
+}
+
+async fn update_dubias() -> PathBuf {
+    if let Ok(path) = std::env::var("PP_DUBIAS_SCRIPT") { return path.into(); }
+    let mut fallback = match bundled_dubias_script() { Ok(path) => path, Err(_) => return PathBuf::new() };
+    if let Some(data_dir) = dirs::data_local_dir() {
+        let root = data_dir.join("provider-proxy").join("dubias");
+        if let Ok(version) = std::fs::read_to_string(root.join("version")) {
+            let version = version.trim();
+            let cached_package = root.join(version).join("node_modules/lmfpd");
+            if valid_dubias_package(&cached_package) { fallback = cached_package.join("bin/fpd.js"); }
+            let package = cached_package;
+            if valid_dubias_package(&package) && std::fs::metadata(root.join("checked")).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < Duration::from_secs(6 * 3600)) { return package.join("bin/fpd.js"); }
+        }
+    }
+    if std::env::var_os("PP_DISABLE_UPDATES").is_some() { return fallback; }
+    let updated = async {
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().ok()?;
+        let metadata: Value = client.get("https://registry.npmjs.org/lmfpd/latest").send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        let version = metadata.get("version")?.as_str()?;
+        if version.is_empty() || version.len() > 64 || matches!(version, "." | "..") || !version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' )) { return None; }
+        let dist = metadata.get("dist")?;
+        let tarball = dist.get("tarball")?.as_str()?;
+        if !tarball.starts_with("https://registry.npmjs.org/") { return None; }
+        let integrity = dist.get("integrity")?.as_str()?.strip_prefix("sha512-")?;
+        let cache_root = dirs::data_local_dir()?.join("provider-proxy").join("dubias");
+        let root = cache_root.join(version);
+        let package_root = root.join("node_modules/lmfpd");
+        let script = package_root.join("bin/fpd.js");
+        if valid_dubias_package(&package_root) && std::fs::read_to_string(cache_root.join("version")).ok().as_deref() == Some(version) { return Some(script); }
+        let response = client.get(tarball).send().await.ok()?.error_for_status().ok()?;
+        const MAX_DOWNLOAD: usize = 32 * 1024 * 1024;
+        if response.content_length().is_some_and(|length| length > MAX_DOWNLOAD as u64) { return None; }
+        let mut stream = response.bytes_stream();
+        let mut bytes = Vec::new();
+        use futures_util::StreamExt;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.ok()?;
+            if bytes.len().saturating_add(chunk.len()) > MAX_DOWNLOAD { return None; }
+            bytes.extend_from_slice(&chunk);
+        }
+        use base64::Engine;
+        let expected = base64::engine::general_purpose::STANDARD.decode(integrity).ok()?;
+        use sha2::Digest;
+        if sha2::Sha512::digest(&bytes).as_slice() != expected.as_slice() { return None; }
+        let staging = cache_root.join(format!("{version}.staging-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&staging);
+        let stage_package = staging.join("node_modules/lmfpd");
+        std::fs::create_dir_all(&stage_package).ok()?;
+        let bundled_deps = bundled_dubias_root().join("node_modules");
+        copy_tree(&bundled_deps, &staging.join("node_modules")).ok()?;
+        let decoder = flate2::read::GzDecoder::new(bytes.as_slice());
+        let mut archive = tar::Archive::new(decoder);
+        let entries = archive.entries().ok()?;
+        let mut extracted = 0u64;
+        for entry in entries {
+            let mut entry = entry.ok()?;
+            let path = entry.path().ok()?.into_owned();
+            if path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))) { return None; }
+            let text = path.to_string_lossy();
+            let Some(relative) = text.strip_prefix("package/") else { continue };
+            let relative = Path::new(relative);
+            if !(relative.starts_with("bin/") || relative.starts_with("data/") || matches!(relative.to_str()?, "package.json" | "LICENSE" | "README.md")) { continue; }
+            if !entry.header().entry_type().is_file() && !entry.header().entry_type().is_dir() { return None; }
+            if entry.header().entry_type().is_file() {
+                extracted = extracted.checked_add(entry.header().size().ok()?)?;
+                if extracted > 64 * 1024 * 1024 { return None; }
+            }
+            let target = stage_package.join(relative);
+            if entry.header().entry_type().is_dir() { std::fs::create_dir_all(&target).ok()?; } else {
+                if let Some(parent) = target.parent() { std::fs::create_dir_all(parent).ok()?; }
+                let mut output = std::fs::File::create(&target).ok()?;
+                std::io::copy(&mut entry, &mut output).ok()?;
+            }
+        }
+        if !valid_dubias_package(&stage_package) { let _ = std::fs::remove_dir_all(&staging); return None; }
+        std::fs::create_dir_all(&cache_root).ok()?;
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::rename(&staging, &root).ok()?;
+        std::fs::write(cache_root.join("version"), version).ok()?;
+        std::fs::write(cache_root.join("checked"), "ok").ok()?;
+        Some(root.join("node_modules/lmfpd/bin/fpd.js"))
+    }.await;
+    updated.unwrap_or(fallback)
+}
+
+fn valid_dubias_package(package: &Path) -> bool {
+    ["bin/fpd.js", "package.json", "LICENSE", "README.md"]
+        .iter()
+        .all(|path| package.join(path).is_file())
+}
+
+fn copy_tree(source: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if from.is_dir() { copy_tree(&from, &to)?; } else { std::fs::copy(from, to)?; }
+    }
+    Ok(())
+}
+
+fn bundled_dubias_root() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default().join("dubias")
+}
+
+fn bundled_dubias_script() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|_| "Cannot locate application".to_string())?;
+    let bundled = exe.parent().unwrap_or(Path::new(".")).join("dubias").join("node_modules").join("lmfpd").join("bin").join("fpd.js");
+    if bundled.exists() { return Ok(bundled); }
+    #[cfg(debug_assertions)]
+    { Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/dubias/node_modules/lmfpd/bin/fpd.js")) }
+    #[cfg(not(debug_assertions))]
+    { Err("Bundled Dubias package is unavailable".into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn injected_script_returns_full_detection_report_without_network() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = std::env::temp_dir().join(format!("pp-dubias-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let runner = directory.join("fake-node");
+        std::fs::write(&runner, "#!/bin/sh\nprintf '%s' '{\"schema\":\"fpd-detection-v1\",\"rounds\":[{}],\"analysis\":{\"results\":[]}}'\n").unwrap();
+        std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = directory.join("fake-fpd.js");
+        std::fs::write(&script, "").unwrap();
+        std::env::set_var("PP_DUBIAS_RUNNER", &runner);
+        std::env::set_var("PP_DUBIAS_SCRIPT", &script);
+        let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
+        let (_tx, mut rx) = tokio::sync::watch::channel(false);
+        let result = run_one(&upstream, &mut rx).await.unwrap();
+        assert_eq!(result["schema"], "fpd-detection-v1");
+        assert!(result["rounds"].is_array());
+        std::env::remove_var("PP_DUBIAS_RUNNER");
+        std::env::remove_var("PP_DUBIAS_SCRIPT");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn errors_redact_provider_credentials_and_headers() {
+        let upstream = Upstream { name: "p".into(), base_url: "https://example.com/v1".into(), model: "m".into(), api_key: "secret-key".into(), headers: HashMap::from([("x-token".into(), "header-secret".into())]) };
+        let error = safe_error("request failed secret-key header-secret", &upstream);
+        assert!(!error.contains("secret-key"));
+        assert!(!error.contains("header-secret"));
+    }
+
+    #[test]
+    fn command_uses_direct_provider_url_model_and_scored_sample_count() {
+        let upstream = Upstream { name: "p".into(), base_url: "https://provider.example/v1".into(), model: "provider-model-id".into(), api_key: "provider-secret".into(), headers: HashMap::new() };
+        let command = build_command(PathBuf::from("fake-node"), PathBuf::from("fake-fpd.js"), &upstream);
+        let args: Vec<_> = command.as_std().get_args().map(|v| v.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|pair| pair == ["-b", "https://provider.example/v1"]));
+        assert!(!args.iter().any(|arg| arg.contains("provider-secret")));
+        assert_eq!(command.as_std().get_envs().find(|(key, _)| *key == "API_KEY").unwrap().1.unwrap(), "provider-secret");
+        assert!(args.windows(2).any(|pair| pair == ["-m", "provider-model-id"]));
+        assert!(args.windows(2).any(|pair| pair == ["--count", "3"]));
+        assert!(args.windows(2).any(|pair| pair == ["-p", "1"]));
+        assert!(args.windows(2).any(|pair| pair == ["-n", "1"]));
+        assert!(!args.iter().any(|arg| arg.contains("127.0.0.1:8787")));
+    }
+}

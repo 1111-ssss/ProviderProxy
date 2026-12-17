@@ -111,7 +111,7 @@ function renderModelDialog() {
 function renderPick() {
   const provider = pickProvider
   if (!provider) return ($("dm-pick-list").innerHTML = emptyInlineHtml("Сначала выбери провайдера"))
-  const allIds = (cfg.providers[provider]?.models ?? []).filter((id) => !isImageModel(provider, id))
+  const allIds = (cfg.providers[provider]?.models ?? []).filter((id) => !isImageModel(provider, id) && !isVideoModel(provider, id))
   const used = new Set(draft.upstreams.filter((upstream) => upstream.provider === provider).map((upstream) => upstream.model))
   const ft = (filters.get("dm-pick-list") ?? "").toLowerCase()
   const shown = allIds.filter((id) => {

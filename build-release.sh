@@ -74,6 +74,7 @@ LINUX_BINARY="$RUST_DIR/target/release/provider-proxy-desktop"
 WINDOWS_BINARY="$RUST_DIR/target/$WINDOWS_TARGET/release/provider-proxy-desktop.exe"
 LINUX_ZIP="$DOWNLOADS/Provider-Proxy-v${VERSION}-linux-x64.zip"
 WINDOWS_ZIP="$DOWNLOADS/Provider-Proxy-v${VERSION}-windows-x64.zip"
+NODE_VERSION="v22.23.4"
 
 ICON="$RUST_DIR/icons/icon.ico"
 ICON_CREATED=0
@@ -129,9 +130,43 @@ printf 'Сборка Windows (%s)...\n' "$VERSION"
 [ -f "$LINUX_BINARY" ] || { printf '%s\n' "Linux-бинарник не найден." >&2; exit 1; }
 [ -f "$WINDOWS_BINARY" ] || { printf '%s\n' "Windows-бинарник не найден." >&2; exit 1; }
 
+printf 'Проверка локального архива Dubias...\n'
+DUBIAS_ARCHIVE="$RUST_DIR/vendor/dubias/vendor.tgz"
+[ -f "$DUBIAS_ARCHIVE" ] || { printf '%s\n' "Не найден $DUBIAS_ARCHIVE; соберите его из rust-desktop/vendor/dubias/node_modules." >&2; exit 1; }
+printf 'Загрузка встроенного Node.js %s...\n' "$NODE_VERSION"
+LINUX_NODE="$TMP_DIR/linux-node.tar.xz"
+WINDOWS_NODE="$TMP_DIR/windows-node.zip"
+curl --fail --location --silent --show-error "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-x64.tar.xz" -o "$LINUX_NODE"
+curl --fail --location --silent --show-error "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" -o "$TMP_DIR/SHASUMS256.txt"
+LINUX_NODE_NAME="node-$NODE_VERSION-linux-x64.tar.xz"
+LINUX_NODE_SUM=$(awk -v name="$LINUX_NODE_NAME" '$2 == name {print $1}' "$TMP_DIR/SHASUMS256.txt")
+printf '%s  %s\n' "$LINUX_NODE_SUM" "$LINUX_NODE" | sha256sum -c -
+tar -xJf "$LINUX_NODE" -C "$TMP_DIR" "node-$NODE_VERSION-linux-x64/bin/node" "node-$NODE_VERSION-linux-x64/LICENSE"
+curl --fail --location --silent --show-error "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-win-x64.zip" -o "$WINDOWS_NODE"
+WINDOWS_NODE_NAME="node-$NODE_VERSION-win-x64.zip"
+WINDOWS_NODE_SUM=$(awk -v name="$WINDOWS_NODE_NAME" '$2 == name {print $1}' "$TMP_DIR/SHASUMS256.txt")
+printf '%s  %s\n' "$WINDOWS_NODE_SUM" "$WINDOWS_NODE" | sha256sum -c -
+unzip -p "$WINDOWS_NODE" "node-$NODE_VERSION-win-x64/node.exe" > "$TMP_DIR/node.exe"
+unzip -p "$WINDOWS_NODE" "node-$NODE_VERSION-win-x64/LICENSE" > "$TMP_DIR/node-license.txt"
+
 rm -f "$LINUX_ZIP" "$WINDOWS_ZIP"
-zip -q -j "$LINUX_ZIP" "$LINUX_BINARY"
-zip -q -j "$WINDOWS_ZIP" "$WINDOWS_BINARY"
+mkdir -p "$TMP_DIR/linux/dubias-runtime" "$TMP_DIR/linux/dubias" "$TMP_DIR/windows/dubias-runtime" "$TMP_DIR/windows/dubias"
+cp "$LINUX_BINARY" "$TMP_DIR/linux/provider-proxy-desktop"
+cp "$TMP_DIR/node-$NODE_VERSION-linux-x64/bin/node" "$TMP_DIR/linux/dubias-runtime/node"
+cp "$WINDOWS_BINARY" "$TMP_DIR/windows/provider-proxy-desktop.exe"
+cp "$TMP_DIR/node.exe" "$TMP_DIR/windows/dubias-runtime/node.exe"
+tar -xzf "$DUBIAS_ARCHIVE" -C "$TMP_DIR/linux/dubias"
+tar -xzf "$DUBIAS_ARCHIVE" -C "$TMP_DIR/windows/dubias"
+cp "$RUST_DIR/vendor/dubias/headers.mjs" "$TMP_DIR/linux/dubias/headers.mjs"
+cp "$RUST_DIR/vendor/dubias/headers.mjs" "$TMP_DIR/windows/dubias/headers.mjs"
+cp "$TMP_DIR/linux/dubias/node_modules/lmfpd/LICENSE" "$TMP_DIR/linux/DUBIAS-LICENSE"
+cp "$TMP_DIR/windows/dubias/node_modules/lmfpd/LICENSE" "$TMP_DIR/windows/DUBIAS-LICENSE"
+cp "$TMP_DIR/node-$NODE_VERSION-linux-x64/LICENSE" "$TMP_DIR/linux/NODE-LICENSE.txt"
+cp "$TMP_DIR/node-license.txt" "$TMP_DIR/windows/NODE-LICENSE.txt"
+chmod +x "$TMP_DIR/linux/dubias-runtime/node"
+
+(cd "$TMP_DIR/linux" && zip -q -r "$LINUX_ZIP" .)
+(cd "$TMP_DIR/windows" && zip -q -r "$WINDOWS_ZIP" .)
 
 printf '\nГотово:\n'
 printf '  %s\n' "$LINUX_ZIP"

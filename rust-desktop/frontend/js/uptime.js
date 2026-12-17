@@ -400,7 +400,7 @@ function uptimeProviderCards(both, window) {
       ...selected.filter((id) => !(id in availability)),
     ]
     for (const model of known) {
-      if (!byName.has(model) && !isImageModel(provider, model)) byName.set(model, null)
+      if (!byName.has(model) && !isImageModel(provider, model) && !isVideoModel(provider, model)) byName.set(model, null)
     }
     const bars = [...byName].map(([label, bar]) => ({
       bar: bar ?? { label },

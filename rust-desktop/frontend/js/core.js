@@ -361,31 +361,50 @@ function toggleTagFilter(set, value) {
 }
 
 const modelDetails = (provider, id) => cfg.providers[provider]?.modelInfo?.[id] ?? null
-const isImageModel = (provider, id) => {
+const isMediaModel = (provider, id, kind) => {
   const info = modelDetails(provider, id)
+  const manualKind = info?.kindManual
+    ?? (info?.image === false && info?.video !== true ? "chat" : info?.video === false && info?.image !== true ? "chat" : null)
+  if (manualKind) return manualKind === kind
+  const declaredKind = String(info?.kind ?? info?.type ?? "").toLowerCase()
+  if (declaredKind) return declaredKind === kind
   const endpoints = Array.isArray(info?.endpoints) ? info.endpoints : []
-  const imageEndpoints = endpoints.some((endpoint) => /images\/(generations|tasks|edits)/i.test(String(endpoint)))
-  // A manual choice in the model's ⋮ dialog wins over every heuristic.
-  if (info?.image === false) return false
-  // `image: true` is also written for auto-detected models, so a provider that
-  // lists only chat endpoints contradicts it: a chat model ("logfare/auto")
-  // was shown as an image one and dropped from chains.
-  if (info?.image === true && (!endpoints.length || imageEndpoints)) return true
-  return String(info?.type ?? "").toLowerCase() === "image" || imageEndpoints || /image/i.test(String(id))
+  if (endpoints.length) return endpoints.some((endpoint) => new RegExp(`${kind}s\\/(generations|tasks|edits)`, "i").test(String(endpoint)))
+  if (info?.[kind] === false || info?.[kind === "image" ? "video" : "image"] === true) return false
+  if (info?.[kind] === true) return true
+  return String(id).toLowerCase().includes(kind)
 }
+const isImageModel = (provider, id) => isMediaModel(provider, id, "image")
+const isVideoModel = (provider, id) => isMediaModel(provider, id, "video")
 const directModelIds = (provider, definition = cfg.opencodeModels?.[provider]) => {
   const ids = definition?.all === true ? (cfg.providers[provider]?.models ?? []) : (definition?.models ?? [])
-  return [...new Set(ids.filter((id) => !isImageModel(provider, id)))]
+  return [...new Set(ids.filter((id) => !isImageModel(provider, id) && !isVideoModel(provider, id)))]
 }
 const imageModelEndpoint = (provider, id) => (modelDetails(provider, id)?.endpoints ?? []).find((endpoint) => /images\/generations/i.test(String(endpoint))) ? "images/generations" : "images/tasks"
 const imageIcon = (label = "Модель изображений") => `<span class="model-kind-icon" data-tip="${esc(label)}" aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="8.5" cy="9" r="1.5"></circle><path d="m4 17 5-5 3 3 2-2 6 5"></path></svg></span>`
+const videoIcon = (label = "Модель видео") => `<span class="model-kind-icon" data-tip="${esc(label)}" aria-label="${esc(label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"></rect><path d="m16 10 5-3v10l-5-3z"></path></svg></span>`
+const modelKindIcon = (provider, id) => isImageModel(provider, id) ? imageIcon() : isVideoModel(provider, id) ? videoIcon() : ""
 function mergeProviderModelDetails(provider, details) {
   provider.modelInfo ??= {}
   for (const [id, detail] of Object.entries(details ?? {})) {
     const previous = provider.modelInfo[id] ?? {}
+    const kindManual = previous.kindManual
+      ?? (previous.image === false && previous.video !== true ? "chat" : previous.video === false && previous.image !== true ? "chat" : null)
     const manualContext = previous.contextLengthManual === true && Number(previous.contextLength) > 0 ? Number(previous.contextLength) : null
     const providerContext = Number(detail?.contextLength) > 0 ? Number(detail.contextLength) : null
     const next = { ...previous, ...(detail && typeof detail === "object" ? detail : {}) }
+    if (kindManual) {
+      next.kindManual = kindManual
+      if (kindManual === "image") { next.image = true; delete next.video }
+      else if (kindManual === "video") { next.video = true; delete next.image }
+      else { next.image = false; next.video = false }
+    } else {
+      delete next.kindManual
+      const catalogKind = String(detail?.kind ?? detail?.type ?? "").toLowerCase()
+      if (catalogKind === "image" || detail?.image === true) { next.image = true; delete next.video }
+      else if (catalogKind === "video" || detail?.video === true) { next.video = true; delete next.image }
+      else if (catalogKind === "chat") { delete next.image; delete next.video }
+    }
     if (providerContext) next.providerContextLength = providerContext
     else delete next.providerContextLength
     if (manualContext) {
@@ -459,6 +478,7 @@ const appSettings = () => {
   settings.logsReversed ??= false
   settings.uptimeRefreshMinutes ??= 10
   settings.uptimeChainAverage ??= false
+  settings.checkConcurrency ??= 3
   return settings
 }
 const tauriInvoke = (command, args) => {

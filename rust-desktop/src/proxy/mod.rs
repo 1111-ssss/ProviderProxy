@@ -3,6 +3,7 @@
 //! Keep implementation modules private: callers only select a configuration
 //! path, start the server, and use the bound port from the returned handle.
 mod auth;
+mod checks;
 mod chat;
 mod assets;
 mod config;

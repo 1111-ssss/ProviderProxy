@@ -1,4 +1,4 @@
-const TABS = ["providers", "connections", "integrations", "chains", "models", "images", "logs", "usage", "uptime", "settings"]
+const TABS = ["providers", "connections", "integrations", "chains", "models", "images", "check", "logs", "usage", "uptime", "settings"]
 let tab = localStorage.getItem("pp_tab") ?? "providers"
 
 const navigation = document.querySelector("main")
@@ -65,6 +65,7 @@ function showTab(name) {
   }
   if (name === "settings") renderSettings()
   if (name === "integrations") loadImageSkillStatus()
+  if (name === "check") { renderCheckPage(); pollCheckRun(); if (checkState.provider) refreshCheckProvider(checkState.provider) }
   if (name === "logs") loadLogs()
   if (name === "usage") loadUsage()
   // The boot call runs before uptime.js is loaded, so the tab draws itself.

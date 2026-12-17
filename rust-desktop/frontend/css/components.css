@@ -162,6 +162,8 @@
   /* The provider dialog is a short form, so it needs less width than the chain
      editor. Text and button sizes stay as they are. */
   #dlg-provider { width: min(560px, calc(100vw - 28px)); }
+  /* WebView2 adds its own eye next to our accessible reveal button. */
+  input[type="password"]::-ms-reveal, input[type="password"]::-ms-clear, input[type="text"]#dp-key::-ms-reveal, input[type="text"]#dp-key::-ms-clear { display: none; }
   /* Delete sits away from "Cancel/Save": one mis-click must not be a save. */
   #dp-delete, #dm-delete, #dom-delete { margin-right: auto; }
   #dlg-model, #dlg-opencode-model { width: min(860px, calc(100vw - 28px)); }

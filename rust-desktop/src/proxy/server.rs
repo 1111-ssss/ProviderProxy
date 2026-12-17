@@ -151,6 +151,7 @@ pub fn start_server(
         last_outcome: Arc::new(Mutex::new(HashMap::new())),
         limit_streak: Arc::new(Mutex::new(HashMap::new())),
         image_tasks: Arc::new(Mutex::new(HashMap::new())),
+        checks: Arc::new(super::checks::CheckManager::default()),
         // Streaming responses must not have a total request timeout: the
         // upstream may spend a long time producing the first token and then
         // continue sending a large completion. The chat handler applies the
@@ -262,6 +263,7 @@ fn router(state: AppState) -> Router {
             "/api/provider-models-list",
             get(handlers::provider_models_list),
         )
+        .route("/api/checks", get(handlers::checks_get).post(handlers::checks_start).delete(handlers::checks_cancel))
         .route("/api/uptime/run", post(handlers::run_uptime))
         .route("/api/uptime/answers", get(handlers::get_uptime_answers))
         .route("/api/uptime/bars", post(handlers::put_uptime_bars))

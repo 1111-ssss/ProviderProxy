@@ -31,11 +31,13 @@ use super::{
 };
 
 mod config;
+mod checks;
 mod images;
 mod observe;
 mod uptime;
 
 pub(crate) use config::*;
+pub(crate) use checks::*;
 pub(crate) use images::{image_authorized, write_image_code};
 pub(crate) use images::*;
 pub(crate) use observe::*;

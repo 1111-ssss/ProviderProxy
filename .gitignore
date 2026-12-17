@@ -16,3 +16,5 @@ server-error.log
 .opencode/
 __pycache__/
 *.pyc
+
+rust-desktop/vendor/dubias/node_modules/

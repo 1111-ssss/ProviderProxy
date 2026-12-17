@@ -46,32 +46,70 @@ pub(crate) fn map_headers(value: Option<&Value>) -> HashMap<String, String> {
 }
 
 pub(crate) fn is_image_model(provider: &Value, id: &str) -> bool {
-    let info = provider
-        .get("modelInfo")
-        .and_then(|models| models.get(id));
+    is_media_model(provider, id, "image", "image", |endpoint| {
+        endpoint.contains("images/generations")
+            || endpoint.contains("images/tasks")
+            || endpoint.contains("images/edits")
+    })
+}
+
+pub(crate) fn is_video_model(provider: &Value, id: &str) -> bool {
+    is_media_model(provider, id, "video", "video", |endpoint| {
+        endpoint.contains("videos/generations")
+            || endpoint.contains("videos/tasks")
+            || endpoint.contains("videos/edits")
+    })
+}
+
+fn is_media_model(
+    provider: &Value,
+    id: &str,
+    flag: &str,
+    kind: &str,
+    is_endpoint: impl Fn(&str) -> bool,
+) -> bool {
+    let info = provider.get("modelInfo").and_then(|models| models.get(id));
     let endpoints = info.and_then(|model| model.get("endpoints")).and_then(Value::as_array);
-    let image_endpoint = endpoints.is_some_and(|items| {
+    let media_endpoint = endpoints.is_some_and(|items| {
         items.iter().filter_map(Value::as_str).any(|endpoint| {
-            endpoint.to_ascii_lowercase().contains("images/generations")
-                || endpoint.to_ascii_lowercase().contains("images/tasks")
-                || endpoint.to_ascii_lowercase().contains("images/edits")
+            is_endpoint(&endpoint.to_ascii_lowercase())
         })
     });
-    // A manual choice in the model dialog wins over every heuristic.
-    if info.and_then(|model| model.get("image")).and_then(Value::as_bool) == Some(false) {
+    let other_flag = if kind == "image" { "video" } else { "image" };
+    let manual_kind = info
+        .and_then(|model| model.get("kindManual"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            let manual_chat = (info.and_then(|model| model.get("image")).and_then(Value::as_bool)
+                == Some(false)
+                && info.and_then(|model| model.get("video")).and_then(Value::as_bool)
+                    != Some(true))
+                || (info.and_then(|model| model.get("video")).and_then(Value::as_bool)
+                    == Some(false)
+                    && info.and_then(|model| model.get("image")).and_then(Value::as_bool)
+                        != Some(true));
+            manual_chat.then_some("chat")
+        });
+    if let Some(manual_kind) = manual_kind {
+        return manual_kind.eq_ignore_ascii_case(kind);
+    }
+    if let Some(declared_kind) = info
+        .and_then(|model| model.get("kind").or_else(|| model.get("type")))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        return declared_kind.eq_ignore_ascii_case(kind);
+    }
+    if endpoints.is_some_and(|endpoints| !endpoints.is_empty()) {
+        return media_endpoint;
+    }
+    if info.and_then(|model| model.get(flag)).and_then(Value::as_bool) == Some(false)
+        || info.and_then(|model| model.get(other_flag)).and_then(Value::as_bool) == Some(true)
+    {
         return false;
     }
-    // `image` is also written for auto-detected models, so chat endpoints in the
-    // provider's own catalog contradict it: a chat model must not be treated as
-    // an image one.
-    (info.and_then(|model| model.get("image")).and_then(Value::as_bool) == Some(true)
-        && (endpoints.is_none() || image_endpoint))
-        || info
-            .and_then(|model| model.get("type"))
-            .and_then(Value::as_str)
-            .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
-        || image_endpoint
-        || id.to_ascii_lowercase().contains("image")
+    info.and_then(|model| model.get(flag)).and_then(Value::as_bool) == Some(true)
+        || id.to_ascii_lowercase().contains(kind)
 }
 
 pub(crate) fn direct_model_ids(provider: &Value, definition: &Value) -> Vec<String> {
@@ -86,7 +124,7 @@ pub(crate) fn direct_model_ids(provider: &Value, definition: &Value) -> Vec<Stri
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|id| !all || !is_image_model(provider, id))
+        .filter(|id| !all || (!is_image_model(provider, id) && !is_video_model(provider, id)))
         .map(ToOwned::to_owned)
         .collect()
 }
@@ -344,7 +382,7 @@ pub(crate) fn add_model_metadata(
     ]
     .iter()
     .find_map(|key| item.get(*key).and_then(Value::as_u64));
-    let model_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
+    let model_type = item.get("kind").or_else(|| item.get("type")).and_then(Value::as_str).unwrap_or_default();
     let name = item.get("name").and_then(Value::as_str).unwrap_or_default();
     let mut endpoints = Vec::new();
     collect_strings(
@@ -353,15 +391,40 @@ pub(crate) fn add_model_metadata(
             .or_else(|| item.get("supported_endpoints")),
         &mut endpoints,
     );
-    let image = model_type.eq_ignore_ascii_case("image")
-        || endpoints.iter().any(|endpoint| {
-            endpoint.to_ascii_lowercase().contains("images/generations")
-                || endpoint.to_ascii_lowercase().contains("images/tasks")
-        })
-        || format!("{id} {name}")
-            .to_ascii_lowercase()
-            .contains("image");
-    if context.is_some() || !model_type.is_empty() || !endpoints.is_empty() || image {
+    let endpoint_kind = if endpoints.iter().any(|endpoint| {
+        let endpoint = endpoint.to_ascii_lowercase();
+        endpoint.contains("images/generations")
+            || endpoint.contains("images/tasks")
+            || endpoint.contains("images/edits")
+    }) {
+        "image"
+    } else if endpoints.iter().any(|endpoint| {
+        let endpoint = endpoint.to_ascii_lowercase();
+        endpoint.contains("videos/generations")
+            || endpoint.contains("videos/tasks")
+            || endpoint.contains("videos/edits")
+    }) {
+        "video"
+    } else {
+        ""
+    };
+    let declared_kind = !model_type.is_empty();
+    let name = format!("{id} {name}").to_ascii_lowercase();
+    let image = if declared_kind {
+        model_type.eq_ignore_ascii_case("image")
+    } else if !endpoints.is_empty() {
+        endpoint_kind == "image"
+    } else {
+        name.contains("image")
+    };
+    let video = if declared_kind {
+        model_type.eq_ignore_ascii_case("video")
+    } else if !endpoints.is_empty() {
+        endpoint_kind == "video"
+    } else {
+        name.contains("video")
+    };
+    if context.is_some() || !model_type.is_empty() || !endpoints.is_empty() || image || video {
         let mut metadata = serde_json::Map::new();
         if let Some(context) = context {
             metadata.insert("contextLength".into(), serde_json::json!(context));
@@ -378,6 +441,9 @@ pub(crate) fn add_model_metadata(
         if image {
             metadata.insert("image".into(), Value::Bool(true));
         }
+        if video {
+            metadata.insert("video".into(), Value::Bool(true));
+        }
         details.insert(id, Value::Object(metadata));
     }
 }
@@ -392,5 +458,74 @@ fn collect_strings(value: Option<&Value>, out: &mut Vec<String>) {
             .values()
             .for_each(|value| collect_strings(Some(value), out)),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::{add_model_metadata, direct_model_ids, is_image_model, is_video_model};
+    use serde_json::{json, Map, Value};
+
+    #[test]
+    fn video_kind_and_catalog_metadata_are_detected_and_excluded() {
+        let mut models = Vec::new();
+        let mut details = Map::new();
+        add_model_metadata(
+            &json!({"id": "silv-video", "kind": "video", "endpoints": ["/v1/videos/generations"]}),
+            &mut models,
+            &mut details,
+        );
+        assert_eq!(details["silv-video"]["video"], true);
+        assert_eq!(details["silv-video"]["type"], "video");
+        let provider = json!({"models": models, "modelInfo": details});
+        assert!(is_video_model(&provider, "silv-video"));
+        assert_eq!(direct_model_ids(&provider, &json!({"all": true})), Vec::<String>::new());
+    }
+
+    #[test]
+    fn manual_video_override_and_chat_models_are_respected() {
+        let provider: Value = json!({"models": ["video", "chat"], "modelInfo": {
+            "video": {"video": false, "kind": "video"},
+            "chat": {"video": true, "endpoints": ["/v1/chat/completions"]}
+        }});
+        assert!(!is_video_model(&provider, "video"));
+        assert!(!is_video_model(&provider, "chat"));
+        assert_eq!(direct_model_ids(&provider, &json!({"all": true})), ["video", "chat"]);
+    }
+
+    #[test]
+    fn declared_kind_overrides_names_and_catalog_metadata() {
+        let mut models = Vec::new();
+        let mut details = Map::new();
+        add_model_metadata(
+            &json!({"id": "image-video", "name": "image", "kind": "video"}),
+            &mut models,
+            &mut details,
+        );
+        assert_eq!(details["image-video"]["type"], "video");
+        assert_eq!(details["image-video"]["video"], true);
+        assert!(details["image-video"].get("image").is_none());
+        let provider = json!({"models": models, "modelInfo": details});
+        assert!(is_video_model(&provider, "image-video"));
+        assert!(!is_image_model(&provider, "image-video"));
+    }
+
+    #[test]
+    fn manual_kind_overrides_declared_kind_and_name() {
+        let provider = json!({"modelInfo": {
+            "video-image": {"kindManual": "image", "kind": "video"},
+            "chat-video": {"kindManual": "chat", "kind": "video"}
+        }});
+        assert!(is_image_model(&provider, "video-image"));
+        assert!(!is_video_model(&provider, "video-image"));
+        assert!(!is_video_model(&provider, "chat-video"));
+    }
+
+    #[test]
+    fn chat_endpoint_rejects_stale_legacy_image_flag() {
+        let provider = json!({"modelInfo": {
+            "image-chat": {"image": true, "endpoints": ["/v1/chat/completions"]}
+        }});
+        assert!(!is_image_model(&provider, "image-chat"));
     }
 }

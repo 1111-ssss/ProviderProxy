@@ -65,7 +65,7 @@ struct RemoteUpdate {
 #[derive(Debug)]
 struct StagedUpdate {
     root: PathBuf,
-    binary: PathBuf,
+    files: Vec<(PathBuf, PathBuf)>,
     current: PathBuf,
     args: Vec<OsString>,
 }
@@ -364,13 +364,27 @@ fn update_root(version: &str) -> Result<PathBuf, String> {
     Ok(root)
 }
 
+fn sidecar_path(entry_name: &str) -> Option<PathBuf> {
+    let normalized = entry_name.replace('\\', "/");
+    let path = Path::new(&normalized);
+    if path.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+        return None;
+    }
+    let parts: Vec<_> = path.components().filter_map(|part| part.as_os_str().to_str()).collect();
+    match parts.as_slice() {
+        [name] if *name == binary_name() || *name == "DUBIAS-LICENSE" || *name == "NODE-LICENSE.txt" => Some(path.to_path_buf()),
+        ["dubias-runtime", name] if *name == if cfg!(windows) { "node.exe" } else { "node" } => Some(path.to_path_buf()),
+        ["dubias", "headers.mjs"] | ["dubias", "node_modules", ..] => Some(path.to_path_buf()),
+        _ => None,
+    }
+}
+
 fn stage_update(version: &str, bytes: &[u8]) -> Result<StagedUpdate, String> {
     let root = update_root(version)?;
-    let binary = root.join(binary_name());
     let result = (|| {
         let mut archive = ZipArchive::new(Cursor::new(bytes))
             .map_err(|error| format!("некорректный ZIP обновления: {error}"))?;
-        let expected = binary_name();
+        let mut files = Vec::new();
         let mut found = false;
         for index in 0..archive.len() {
             let mut entry = archive
@@ -380,37 +394,38 @@ fn stage_update(version: &str, bytes: &[u8]) -> Result<StagedUpdate, String> {
                 .name()
                 .map_err(|error| format!("некорректное имя файла в ZIP: {error}"))?
                 .into_owned();
-            let safe_path = entry_name
-                .split(['/', '\\'])
-                .all(|part| part != ".." && !part.is_empty());
-            let is_binary = Path::new(&entry_name)
-                .file_name()
-                .and_then(|name| name.to_str())
-                == Some(expected);
-            if !safe_path || entry.is_dir() || !is_binary {
-                continue;
+            let Some(relative) = sidecar_path(&entry_name) else { continue };
+            if entry.is_dir() { continue; }
+            let staged = root.join(&relative);
+            if let Some(parent) = staged.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("не удалось создать каталог обновления: {error}"))?;
             }
-            let mut output = File::create(&binary)
+            let mut output = File::create(&staged)
                 .map_err(|error| format!("не удалось сохранить обновление: {error}"))?;
             io::copy(&mut entry, &mut output)
                 .map_err(|error| format!("не удалось распаковать обновление: {error}"))?;
-            found = true;
-            break;
+            if relative == Path::new(binary_name()) { found = true; }
+            files.push((staged, relative));
         }
         if !found {
-            return Err(format!("в ZIP нет бинарника {expected}"));
+            return Err(format!("в ZIP нет бинарника {}", binary_name()));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))
-                .map_err(|error| format!("не удалось сделать обновление исполняемым: {error}"))?;
+            for (staged, relative) in &files {
+                if relative == Path::new(binary_name()) || relative == Path::new("dubias-runtime/node") {
+                    fs::set_permissions(staged, fs::Permissions::from_mode(0o755))
+                        .map_err(|error| format!("не удалось сделать обновление исполняемым: {error}"))?;
+                }
+            }
         }
         let current = std::env::current_exe()
             .map_err(|error| format!("не удалось определить путь приложения: {error}"))?;
         Ok(StagedUpdate {
             root: root.clone(),
-            binary,
+            files,
             current,
             args: std::env::args_os().skip(1).collect(),
         })
@@ -434,8 +449,8 @@ fn sh_quote(value: &str) -> String {
 fn schedule_update(update: StagedUpdate) -> Result<(), String> {
     let pid = std::process::id();
     let current = update.current.to_string_lossy();
-    let binary = update.binary.to_string_lossy();
     let root = update.root.to_string_lossy();
+    let files = &update.files;
 
     #[cfg(windows)]
     {
@@ -453,10 +468,13 @@ fn schedule_update(update: StagedUpdate) -> Result<(), String> {
                 arguments.join(", ")
             )
         };
+        let pairs = files.iter().map(|(staged, relative)| {
+            let target = update.current.parent().unwrap_or(Path::new(".")).join(relative);
+            let backup = update.root.join("backup").join(relative);
+            format!("@({}, {}, {})", ps_quote(&staged.to_string_lossy()), ps_quote(&target.to_string_lossy()), ps_quote(&backup.to_string_lossy()))
+        }).collect::<Vec<_>>().join(", ");
         let script = format!(
-            "$ErrorActionPreference = 'Stop'\n$targetPid = {pid}\nwhile (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}\n$moved = $false\nfor ($attempt = 0; $attempt -lt 50; $attempt++) {{\n    try {{\n        Move-Item -LiteralPath {} -Destination {} -Force\n        $moved = $true\n        break\n    }} catch {{\n        Start-Sleep -Milliseconds 200\n    }}\n}}\nif (-not $moved) {{ exit 1 }}\n{}\nRemove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue",
-            ps_quote(&binary),
-            ps_quote(&current),
+            "$ErrorActionPreference = 'Stop'\n$targetPid = {pid}\nwhile (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}\n$files = @({pairs})\n$done = @()\ntry {{ foreach ($file in $files) {{ $target = $file[1]; $backup = $file[2]; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target), (Split-Path -Parent $backup) | Out-Null; $hadTarget = Test-Path -LiteralPath $target; if ($hadTarget) {{ Move-Item -LiteralPath $target -Destination $backup }}; $done += ,@($target, $backup, $hadTarget); Move-Item -LiteralPath $file[0] -Destination $target }} }} catch {{ foreach ($item in $done | Select-Object -Reverse) {{ Remove-Item -LiteralPath $item[0] -Recurse -Force -ErrorAction SilentlyContinue; if ($item[2]) {{ Move-Item -LiteralPath $item[1] -Destination $item[0] -Force }} }}; exit 1 }}\n{}\nRemove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue",
             start,
             ps_quote(&root),
         );
@@ -493,12 +511,16 @@ fn schedule_update(update: StagedUpdate) -> Result<(), String> {
         } else {
             format!("exec {} {}", sh_quote(&current), arguments.join(" "))
         };
+        let replacements = files.iter().map(|(staged, relative)| {
+            let target = update.current.parent().unwrap_or(Path::new(".")).join(relative);
+            let backup = update.root.join("backup").join(relative);
+            format!("mkdir -p -- {}; if [ -e {} ]; then mkdir -p -- {}; mv -- {} {}; fi; mv -- {} {}", sh_quote(target.parent().unwrap_or(Path::new(".")).to_string_lossy().as_ref()), sh_quote(target.to_string_lossy().as_ref()), sh_quote(backup.parent().unwrap_or(Path::new(".")).to_string_lossy().as_ref()), sh_quote(target.to_string_lossy().as_ref()), sh_quote(backup.to_string_lossy().as_ref()), sh_quote(staged.to_string_lossy().as_ref()), sh_quote(target.to_string_lossy().as_ref()))
+        }).collect::<Vec<_>>().join("; ");
         let script = format!(
-            "while kill -0 {pid} 2>/dev/null; do sleep 0.2; done; moved=0; for attempt in $(seq 1 50); do if mv -f -- {} {}; then moved=1; break; fi; sleep 0.2; done; [ \"$moved\" -eq 1 ] || exit 1; chmod 755 {}; rm -rf -- {}; {}",
-            sh_quote(&binary),
-            sh_quote(&current),
-            sh_quote(&current),
+            "while kill -0 {pid} 2>/dev/null; do sleep 0.2; done; set -e; {}; rm -rf -- {}; chmod 755 {}; {}",
+            replacements,
             sh_quote(&root),
+            sh_quote(&current),
             start,
         );
         Command::new("sh")
@@ -572,6 +594,34 @@ mod tests {
             prerelease: false,
             draft: false,
         }
+    }
+
+    #[test]
+    fn stages_sidecars_from_local_release_zip_and_rejects_unsafe_paths() {
+        use std::io::Write;
+        use zip::{write::SimpleFileOptions, ZipWriter};
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        let mut add = |name: &str, bytes: &[u8]| {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(bytes).unwrap();
+        };
+        add(binary_name(), b"updated binary");
+        add(if cfg!(windows) { "dubias-runtime/node.exe" } else { "dubias-runtime/node" }, b"node runtime");
+        add("dubias/headers.mjs", b"headers");
+        add("dubias/node_modules/lmfpd/bin/fpd.js", b"dubias script");
+        add("DUBIAS-LICENSE", b"dubias license");
+        add("NODE-LICENSE.txt", b"node license");
+        add("../outside", b"must not escape");
+        add("unrelated.txt", b"ignore");
+        let bytes = writer.finish().unwrap().into_inner();
+
+        let staged = stage_update("test", &bytes).unwrap();
+        assert_eq!(staged.files.len(), 6);
+        assert_eq!(fs::read(staged.root.join("dubias/node_modules/lmfpd/bin/fpd.js")).unwrap(), b"dubias script");
+        assert!(!staged.root.join("outside").exists());
+        assert!(!staged.root.join("unrelated.txt").exists());
+        fs::remove_dir_all(staged.root).unwrap();
     }
 
     #[test]

@@ -28,6 +28,7 @@ const ASSETS: &[(&str, &str, &str)] = &[
     ("/js/facets.js", include_str!("../../frontend/js/facets.js"), "text/javascript; charset=utf-8"),
     ("/js/shared.js", include_str!("../../frontend/js/shared.js"), "text/javascript; charset=utf-8"),
     ("/js/images.js", include_str!("../../frontend/js/images.js"), "text/javascript; charset=utf-8"),
+    ("/js/checks.js", include_str!("../../frontend/js/checks.js"), "text/javascript; charset=utf-8"),
     ("/js/tabs.js", include_str!("../../frontend/js/tabs.js"), "text/javascript; charset=utf-8"),
     ("/js/logs.js", include_str!("../../frontend/js/logs.js"), "text/javascript; charset=utf-8"),
     ("/js/usage.js", include_str!("../../frontend/js/usage.js"), "text/javascript; charset=utf-8"),

@@ -1,0 +1,8 @@
+{
+  "name": "provider-proxy-dubias-vendor",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "lmfpd": "0.0.1797262339407"
+  }
+}

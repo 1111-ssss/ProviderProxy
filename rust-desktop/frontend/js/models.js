@@ -128,7 +128,7 @@ dlgOpenCodeModel.addEventListener("close", () => {
   if (dlgOpenCodeModel.returnValue !== "save" || !directDraft?.provider) return
   cfg.opencodeModels ??= {}
   const prev = cfg.opencodeModels[directDraft.provider] ?? {}
-   const next = { ...prev, models: [...new Set(directDraft.models.filter((id) => !isImageModel(directDraft.provider, id)))] }
+   const next = { ...prev, models: [...new Set(directDraft.models.filter((id) => !isImageModel(directDraft.provider, id) && !isVideoModel(directDraft.provider, id)))] }
    if (directDraft.all) next.all = true
    else delete next.all
    // Tags stay with the provider entry; an empty pick removes the field.
