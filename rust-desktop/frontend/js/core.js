@@ -479,6 +479,8 @@ const appSettings = () => {
   settings.uptimeRefreshMinutes ??= 10
   settings.uptimeChainAverage ??= false
   settings.checkConcurrency ??= 3
+  settings.checkProviderConcurrency ??= 1
+  settings.checkTimeoutSec ??= 120
   return settings
 }
 const tauriInvoke = (command, args) => {

@@ -274,6 +274,15 @@ fn router(state: AppState) -> Router {
             "/api/image-tasks/{provider}/{task_id}",
             get(handlers::image_task_get),
         )
+        .route("/api/video-tasks", post(handlers::video_task_create))
+        .route(
+            "/api/video-tasks/{provider}/{task_id}",
+            get(handlers::video_task_get),
+        )
+        .route(
+            "/api/video-tasks/{provider}/{task_id}/content",
+            get(handlers::video_task_content),
+        )
         .route("/api/opencode-sync", post(handlers::opencode_sync))
         .route("/api/logs", get(handlers::get_logs))
         .route("/api/usage", get(handlers::get_usage))

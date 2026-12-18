@@ -207,7 +207,7 @@ test("finished cards drop the progress bar, and cancelled models disappear", () 
   assert.match(html, /timeout/)
   assert.doesNotMatch(html, /p \/ next|Проверка отменена/)
   assert.doesNotMatch(html, /check-result-bar/)
-  assert.equal($("check-progress-label").textContent, "2 / 2 · 100% · завершено")
+  assert.equal($("check-progress-label").textContent, "2 / 2")
 })
 
 test("a running card shows answer status next to the state and fills one step per accepted sample", () => {
@@ -270,4 +270,27 @@ test("poll errors retry while the latest run is still running", async () => {
   assert.match($("check-progress-label").textContent, /не удалось обновить состояние/)
   assert.equal(typeof sandbox.pendingPoll, "function")
   assert.equal(calls.length, 1)
+})
+
+test("the top label shows only x / n and a countdown while a model is running", () => {
+  const { sandbox, $ } = harness({ providers: {} })
+  const deadlineMs = Date.now() + 65_000
+  vm.runInContext(`renderCheckRun({ running: true, total: 3, completed: 1, results: [
+    { provider: "p", model: "m", status: "running", deadlineMs: ${deadlineMs} },
+    { provider: "p", model: "q", status: "done", result: null },
+  ] })`, sandbox)
+  assert.equal($("check-progress-label").textContent, "1 / 2")
+  assert.match($("check-countdown").textContent, /^осталось 1:0[45]$/)
+  assert.equal($("check-countdown").hidden, false)
+})
+
+test("back cancels a running batch but keeps the selection", async () => {
+  const { sandbox, $, calls } = harness({ providers: { alpha: { models: ["one"] } } })
+  vm.runInContext('checkState.selected.add("alpha\\u0000one"); renderCheckRun({ running: true, total: 1, completed: 0, results: [{ provider: "p", model: "m", status: "running" }] })', sandbox)
+  await $("check-back").onclick()
+  assert.deepEqual(calls.map((call) => [call[0], call[1]?.method]), [
+    ["/api/checks", "DELETE"],
+    ["/api/checks/clear", "POST"],
+  ])
+  assert.equal($("check-selection-count").textContent, "Выбрано 1")
 })

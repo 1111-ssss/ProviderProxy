@@ -149,9 +149,13 @@ pub(crate) async fn put_config(
             "config must be an object with a models object",
         );
     }
-    if let Some(value) = body.get("appSettings").and_then(|s| s.get("checkConcurrency")) {
-        if !value.as_u64().is_some_and(|n| (1..=12).contains(&n)) {
-            return json_error(StatusCode::BAD_REQUEST, "appSettings.checkConcurrency must be an integer from 1 to 12");
+    if let Some(settings) = body.get("appSettings") {
+        for (key, min, max) in [("checkConcurrency", 1, 12), ("checkProviderConcurrency", 1, 12), ("checkTimeoutSec", 5, 600)] {
+            if let Some(value) = settings.get(key) {
+                if !value.as_u64().is_some_and(|n| (min..=max).contains(&n)) {
+                    return json_error(StatusCode::BAD_REQUEST, format!("appSettings.{key} must be an integer from {min} to {max}"));
+                }
+            }
         }
     }
     let previous = state.config.read().unwrap().clone();

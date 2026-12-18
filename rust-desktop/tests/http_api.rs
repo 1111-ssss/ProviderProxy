@@ -2237,3 +2237,55 @@ async fn image_endpoints_accept_the_per_launch_code() {
         assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
     }
 }
+
+#[tokio::test]
+async fn video_tasks_proxy_create_poll_and_content() {
+    use axum::routing::get as axum_get;
+    let upstream = MockProvider::start(Router::new()
+        .route("/v1/videos", post(|Json(body): Json<Value>| async move {
+            assert_eq!(body["model"], "pixverse-v6");
+            assert_eq!(body["prompt"], "wave at sunrise");
+            assert_eq!(body["seconds"], "4");
+            (StatusCode::ACCEPTED, Json(json!({
+                "id": "task-1", "object": "video", "model": "pixverse-v6",
+                "status": "queued", "progress": 0
+            })))
+        }))
+        .route("/v1/videos/task-1", axum_get(|| async {
+            Json(json!({
+                "id": "task-1", "object": "video", "model": "pixverse-v6",
+                "status": "completed", "progress": 100,
+                "url": "http://example.invalid/video.mp4"
+            }))
+        }))
+        .route("/v1/videos/task-1/content", axum_get(|| async {
+            ([("content-type", "video/mp4")], b"fake-mp4".to_vec())
+        })))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "providers": {"aqua": {"baseURL": upstream.base_url, "apiKey": "k"}},
+        "models": {}
+    }))
+    .await;
+    let created = proxy.client
+        .post(proxy.url("/api/video-tasks"))
+        .json(&json!({"provider": "aqua", "model": "pixverse-v6", "prompt": "wave at sunrise", "seconds": 4, "size": "640x360"}))
+        .send().await.unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    let created: Value = created.json().await.unwrap();
+    assert_eq!(created["id"], "task-1");
+    assert_eq!(created["status"], "queued");
+
+    let polled: Value = proxy.client
+        .get(proxy.url("/api/video-tasks/aqua/task-1"))
+        .send().await.unwrap().json().await.unwrap();
+    assert_eq!(polled["status"], "completed");
+    assert_eq!(polled["progress"], 100);
+
+    let content = proxy.client
+        .get(proxy.url("/api/video-tasks/aqua/task-1/content"))
+        .send().await.unwrap();
+    assert_eq!(content.status(), StatusCode::OK);
+    assert_eq!(content.headers()["content-type"], "video/mp4");
+    assert_eq!(content.bytes().await.unwrap().as_ref(), b"fake-mp4");
+}

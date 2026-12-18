@@ -15,7 +15,8 @@ const keyOf = (body) => {
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' || input instanceof URL ? String(input) : input.url;
   const target = new URL(url);
-  const allowed = new URL(base);
+  let allowed;
+  try { allowed = new URL(base); } catch { return originalFetch(input, init); }
   if (target.origin !== allowed.origin || !target.pathname.startsWith(allowed.pathname.replace(/\/$/, '') + '/')) {
     return originalFetch(input, init);
   }
@@ -31,6 +32,25 @@ globalThis.fetch = async (input, init = {}) => {
   } catch (error) {
     report('error', { id });
     throw error;
+  }
+  // Dubias treats an empty completion as a finished sample, so it never
+  // retries it. Turn it into a 502 here: Dubias retries failed samples itself,
+  // and the live status tells the user what happened instead of counting it
+  // as an answer.
+  if (response.ok && (response.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
+    try {
+      const data = await response.clone().json();
+      const choice = Array.isArray(data?.choices) ? data.choices[0] : null;
+      const message = choice && typeof choice === 'object' ? choice.message : null;
+      const content = message?.content;
+      const empty = message && !message.refusal && (content == null || (typeof content === 'string' && !content.trim()));
+      if (empty) {
+        try { await response.body?.cancel(); } catch {}
+        report('headers', { id, status: 502, empty: true });
+        report('end', { id });
+        return new Response(JSON.stringify({ error: { message: 'Модель ответила пусто' } }), { status: 502, headers: { 'content-type': 'application/json' } });
+      }
+    } catch {}
   }
   report('headers', { id, status: response.status });
   if (!response.body) {

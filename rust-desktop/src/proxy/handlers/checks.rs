@@ -59,9 +59,12 @@ pub(crate) async fn checks_start(State(state): State<AppState>, headers: HeaderM
             return json_error(StatusCode::BAD_REQUEST, format!("provider has an invalid base URL: {}", pair.provider));
         }
     }
-    let concurrency = config.get("appSettings").and_then(|s| s.get("checkConcurrency")).and_then(Value::as_u64).filter(|n| (1..=12).contains(n)).unwrap_or(3) as usize;
-    crate::proxy::metrics::push_log(&state, format!("Dubias check batch started: {} models, concurrency {}", body.models.len(), concurrency));
-    match state.checks.start(state.clone(), config, body.models, concurrency) {
+    let settings = config.get("appSettings");
+    let concurrency = settings.and_then(|s| s.get("checkConcurrency")).and_then(Value::as_u64).filter(|n| (1..=12).contains(n)).unwrap_or(3) as usize;
+    let provider_concurrency = settings.and_then(|s| s.get("checkProviderConcurrency")).and_then(Value::as_u64).filter(|n| (1..=12).contains(n)).unwrap_or(1) as usize;
+    let timeout_sec = settings.and_then(|s| s.get("checkTimeoutSec")).and_then(Value::as_u64).filter(|n| (5..=600).contains(n)).unwrap_or(120);
+    crate::proxy::metrics::push_log(&state, format!("Dubias check batch started: {} models, concurrency {} (per provider {}, timeout {}s)", body.models.len(), concurrency, provider_concurrency, timeout_sec));
+    match state.checks.start(state.clone(), config, body.models, concurrency, provider_concurrency, timeout_sec) {
         Ok(snapshot) => Json(snapshot).into_response(),
         Err(error) => json_error(StatusCode::CONFLICT, error),
     }

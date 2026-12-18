@@ -35,6 +35,9 @@ function renderImageGenerator() {
       renderImageGenerator()
     }
   })
+  // The media tab refreshes images and videos together; the test slices load
+  // this function without the video half.
+  if (typeof renderVideoGenerator === "function") renderVideoGenerator()
 }
 
 function renderImageSettings() {
@@ -181,4 +184,132 @@ $("ig-clear").onclick = () => {
   $("ig-image-file").value = ""
   $("ig-image-file-name").textContent = ""
   renderImageResult()
+}
+
+
+let videoState = { provider: null, taskId: null, pollTimer: null, objectUrl: null }
+
+function videoModelIds(provider) {
+  return [...new Set(cfg.providers[provider]?.models ?? [])].filter((id) => isVideoModel(provider, id)).sort()
+}
+function videoProviders() {
+  return Object.keys(cfg.providers).filter((name) => videoModelIds(name).length)
+}
+
+function renderVideoGenerator() {
+  const providers = videoProviders()
+  if (!providers.includes(videoState.provider)) videoState.provider = providers[0] ?? null
+  $("vg-provider").innerHTML = providers.length
+    ? providers.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")
+    : `<option value="">нет видео-провайдеров</option>`
+  if (videoState.provider) $("vg-provider").value = videoState.provider
+  const ids = videoState.provider ? videoModelIds(videoState.provider) : []
+  const current = $("vg-model").value
+  $("vg-model").innerHTML = ids.length
+    ? ids.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("")
+    : `<option value="">нет видео-моделей</option>`
+  if (ids.includes(current)) $("vg-model").value = current
+  $("vg-model").disabled = !ids.length
+  $("vg-generate").disabled = !providers.length
+}
+
+function videoErrorMessage(payload, response) {
+  return imageErrorMessage(payload, response)
+}
+function renderVideoResult(message = "задача ещё не запущена", url = null) {
+  $("vg-task-status").textContent = message
+  $("vg-preview").closest(".image-result").classList.toggle("is-error", /^ошибка/i.test(message))
+  if (!url) {
+    $("vg-preview").innerHTML = `<div class="image-empty">${esc(message === "задача ещё не запущена" ? "Здесь появится готовое видео." : "Результат ещё не готов.")}</div>`
+    return
+  }
+  $("vg-preview").innerHTML = `<video src="${esc(url)}" controls playsinline></video><a href="${esc(url)}" target="_blank" rel="noreferrer">Открыть результат отдельно</a>`
+}
+function clearVideoPolling() {
+  if (videoState.pollTimer) clearTimeout(videoState.pollTimer)
+  videoState.pollTimer = null
+}
+async function pollVideoTask(provider, taskId) {
+  if (videoState.provider !== provider || videoState.taskId !== taskId) return
+  try {
+    const response = await api(`/api/video-tasks/${encodeURIComponent(provider)}/${encodeURIComponent(taskId)}`)
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(videoErrorMessage(payload, response))
+    const status = String(payload.status ?? "").toLowerCase()
+    const progress = Number.isFinite(Number(payload.progress)) ? Number(payload.progress) : null
+    if (status === "completed") {
+      clearVideoPolling()
+      const contentUrl = `/api/video-tasks/${encodeURIComponent(provider)}/${encodeURIComponent(taskId)}/content`
+      renderVideoResult("готово", payload.url || contentUrl)
+      return
+    }
+    if (status === "failed" || status === "error" || status === "cancelled") {
+      clearVideoPolling()
+      renderVideoResult(`ошибка: ${imageErrorMessage(payload, payload.error?.message ?? payload.error ?? "задача завершилась неуспешно")}`)
+      return
+    }
+    const statusText = status === "queued" ? "в очереди" : status === "in_progress" ? "генерируется" : status || "обрабатывается"
+    renderVideoResult(`${statusText}${progress != null ? ` · ${progress}%` : ""} · следующая проверка через 4 с`)
+    videoState.pollTimer = setTimeout(() => pollVideoTask(provider, taskId), 4000)
+  } catch (error) {
+    clearVideoPolling()
+    renderVideoResult(`ошибка проверки: ${error.message}`)
+    flash(false, `Генерация видео: ${error.message}`)
+  }
+}
+
+document.querySelectorAll("[data-media-tab]").forEach((button) => {
+  button.onclick = () => {
+    const kind = button.dataset.mediaTab
+    document.querySelectorAll("[data-media-tab]").forEach((other) => {
+      const active = other === button
+      other.classList.toggle("active", active)
+      other.setAttribute("aria-selected", String(active))
+    })
+    document.querySelectorAll("[data-media-panel]").forEach((panel) => {
+      panel.hidden = panel.dataset.mediaPanel !== kind
+    })
+  }
+})
+$("vg-provider").onchange = (event) => {
+  videoState.provider = event.target.value
+  $("vg-model").value = ""
+  renderVideoGenerator()
+}
+$("vg-form").onsubmit = async (event) => {
+  event.preventDefault()
+  const provider = $("vg-provider").value
+  const model = $("vg-model").value
+  const prompt = $("vg-prompt").value.trim()
+  if (!provider || !model) return flash(false, "сначала выбери провайдера и видео-модель")
+  if (!prompt) return flash(false, "впиши промпт")
+  clearVideoPolling()
+  videoState.taskId = null
+  renderVideoResult(`отправляю в videos…`)
+  const body = {
+    provider, model, prompt,
+    seconds: Number($("vg-seconds").value) || 4,
+    size: $("vg-size").value,
+    ratio: $("vg-ratio").value,
+    audio: $("vg-audio").checked,
+  }
+  if (!body.ratio) delete body.ratio
+  try {
+    const response = await api("/api/video-tasks", { method: "POST", body: JSON.stringify(body) })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(videoErrorMessage(payload, response))
+    const taskId = payload.id ?? payload.task_id ?? payload.taskId ?? payload.data?.id
+    if (!taskId) throw new Error("провайдер не вернул id задачи")
+    videoState.taskId = String(taskId)
+    renderVideoResult(`задача ${videoState.taskId} создана · ожидаю результат`)
+    videoState.pollTimer = setTimeout(() => pollVideoTask(provider, videoState.taskId), 3000)
+  } catch (error) {
+    renderVideoResult(`ошибка создания: ${error.message}`)
+    flash(false, `Генерация видео: ${error.message}`)
+  }
+}
+$("vg-clear").onclick = () => {
+  clearVideoPolling()
+  videoState.taskId = null
+  renderVideoResult()
 }

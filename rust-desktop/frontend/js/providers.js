@@ -427,6 +427,8 @@ function renderSettings() {
   $("s-uptime-refresh").value = settings.uptimeRefreshMinutes
   $("s-uptime-chain-average").checked = settings.uptimeChainAverage
   $("s-check-concurrency").value = settings.checkConcurrency
+  $("s-check-provider-concurrency").value = settings.checkProviderConcurrency
+  $("s-check-timeout").value = settings.checkTimeoutSec
   $("s-auto-update").checked = settings.autoUpdate
   $("s-auto-restart").checked = settings.autoRestart
   $("s-auto-restart").disabled = !settings.autoUpdate
@@ -1376,6 +1378,8 @@ const SETTINGS_RESET_DEFAULTS = {
   "s-pending-buffer": "8388608",
   "s-uptime-refresh": "10",
   "s-check-concurrency": "3",
+  "s-check-provider-concurrency": "1",
+  "s-check-timeout": "120",
 }
 function syncResetVisibility() {
   document.querySelectorAll("[data-reset]").forEach((button) => {
@@ -1409,9 +1413,13 @@ document.querySelectorAll("[data-reset]").forEach((button) => {
     else if (id === "s-pending-buffer") delete cfg.pendingBufferBytes
     else if (id === "s-uptime-refresh") delete appSettings().uptimeRefreshMinutes
     else if (id === "s-check-concurrency") delete appSettings().checkConcurrency
+    else if (id === "s-check-provider-concurrency") delete appSettings().checkProviderConcurrency
+    else if (id === "s-check-timeout") delete appSettings().checkTimeoutSec
     if (id === "s-retry-forever") $(id).checked = false
     else if (id === "s-pending-buffer") $(id).value = "8388608"
     else if (id === "s-check-concurrency") $(id).value = "3"
+    else if (id === "s-check-provider-concurrency") $(id).value = "1"
+    else if (id === "s-check-timeout") $(id).value = "120"
     renderSettings()
     if (id === "oc-path" || id === "oc-provider") renderOpenCode()
     save()
@@ -1455,6 +1463,16 @@ $("s-uptime-refresh").onchange = (e) => {
 $("s-check-concurrency").onchange = (e) => {
   appSettings().checkConcurrency = Math.min(12, Math.max(1, Math.round(Number(e.target.value) || 3)))
   e.target.value = appSettings().checkConcurrency
+  save()
+}
+$("s-check-provider-concurrency").onchange = (e) => {
+  appSettings().checkProviderConcurrency = Math.min(12, Math.max(1, Math.round(Number(e.target.value) || 1)))
+  e.target.value = appSettings().checkProviderConcurrency
+  save()
+}
+$("s-check-timeout").onchange = (e) => {
+  appSettings().checkTimeoutSec = Math.min(600, Math.max(5, Math.round(Number(e.target.value) || 120)))
+  e.target.value = appSettings().checkTimeoutSec
   save()
 }
 $("s-retry-forever").onchange = (e) => {

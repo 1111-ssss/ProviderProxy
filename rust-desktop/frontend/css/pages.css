@@ -283,3 +283,10 @@
     section[data-tab="logs"] { height: auto; overflow: visible; }
     section[data-tab="logs"] .logbox { flex: 0 0 auto; align-content: start; overflow: auto; }
   }
+
+/* Media tab: images and videos share the form/result layout. */
+.media-tabs { max-width: 420px; }
+.media-panel { display: grid; gap: 12px; }
+.media-panel[hidden] { display: none; }
+.image-preview video { display: block; width: 100%; max-height: 560px; object-fit: contain; background: #000; }
+.check-countdown { font-variant-numeric: tabular-nums; }

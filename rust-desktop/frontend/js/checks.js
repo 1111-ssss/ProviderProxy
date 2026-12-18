@@ -134,12 +134,25 @@ function renderCheckView() {
   $("check-selection-view").hidden = hasRun
   $("check-results-view").hidden = !hasRun
   $("check-progress-label").hidden = !hasRun
+  $("check-countdown").hidden = !hasRun
+}
+function checkCountdownText(run = checkState.run) {
+  if (!run?.running) return ""
+  const deadlines = (run.results ?? [])
+    .filter((item) => item.status === "running" && Number(item.deadlineMs) > 0)
+    .map((item) => Number(item.deadlineMs))
+  if (!deadlines.length) return ""
+  const remaining = Math.max(0, Math.min(...deadlines) - Date.now())
+  const seconds = Math.ceil(remaining / 1000)
+  return `осталось ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
 }
 function renderCheckRun(run = checkState.run) {
   checkState.run = run?.total ? run : null
   renderCheckView()
   if (!checkState.run) {
     $("check-progress-label").hidden = true
+    $("check-countdown").hidden = true
+    $("check-countdown").textContent = ""
     $("check-recheck").hidden = true
     $("check-results").innerHTML = ""
     // The tab can be opened before the config arrives; drawing the whole
@@ -153,8 +166,10 @@ function renderCheckRun(run = checkState.run) {
   const total = items.length
   const completed = items.filter((item) => item.status === "done" || item.status === "error").length
   const label = $("check-progress-label")
-  const percent = total ? Math.round(completed * 100 / total) : 0
-  label.textContent = `${completed} / ${total} · ${percent}%${run.running ? " · проверяю…" : " · завершено"}`
+  label.textContent = `${completed} / ${total}`
+  const countdown = checkCountdownText(run)
+  $("check-countdown").hidden = !countdown
+  $("check-countdown").textContent = countdown
   $("check-recheck").hidden = run.running || !items.length
   $("check-results").innerHTML = items.map((item) => {
     const failed = item.status === "error" || item.status === "cancelled" || Boolean(item.error)
@@ -228,14 +243,20 @@ $("check-provider-filter-clear").onclick = () => { checkState.providerFilter = "
 $("check-model-filter").oninput = (event) => { checkState.modelFilter = event.target.value; renderCheckPage() }
 $("check-model-filter-clear").onclick = () => { checkState.modelFilter = ""; renderCheckPage(); $("check-model-filter").focus() }
 $("check-clear-selection").onclick = () => { checkState.selected.clear(); renderCheckPage() }
-// Results live in the server snapshot. The back button drops that snapshot, so
+// Results live in the server snapshot. The back button cancels whatever is
+// still running (the selection stays as it was) and drops the snapshot, so
 // leaving and returning later (or reloading) no longer shows the old run.
 $("check-back").onclick = async () => {
+  const wasRunning = Boolean(checkState.run?.running)
   checkEpoch += 1
   checkState.run = null
   clearTimeout(checkState.pollTimer)
   renderCheckRun(null)
   try {
+    if (wasRunning) {
+      const stopped = await api("/api/checks", { method: "DELETE" })
+      if (!stopped.ok) throw new Error(apiErrorMessage(await stopped.json().catch(() => ({}))))
+    }
     const response = await api("/api/checks/clear", { method: "POST" })
     if (!response.ok) throw new Error(apiErrorMessage(await response.json()))
   } catch (error) {

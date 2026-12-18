@@ -210,6 +210,11 @@
       <h2>Медиа</h2>
       <button type="button" class="field-help" data-hint="Генерация изображений. Модели видео отмечены отдельной иконкой на вкладке «Подключения»." aria-label="Что на вкладке «Медиа»">?</button>
     </div>
+    <div class="log-filter-tabs media-tabs" role="tablist" aria-label="Тип медиа">
+      <button type="button" class="active" data-media-tab="image" role="tab" aria-selected="true">Изображения</button>
+      <button type="button" data-media-tab="video" role="tab" aria-selected="false">Видео</button>
+    </div>
+    <div class="media-panel" data-media-panel="image">
     <div class="provider-picker">
       <div class="filter-bar">
         <label class="search-field">
@@ -269,6 +274,70 @@
         <div id="ig-preview" class="image-preview"><div class="image-empty">Здесь появится готовое изображение.</div></div>
       </article>
     </div>
+    </div>
+    <div class="media-panel" data-media-panel="video" hidden>
+      <div class="image-layout">
+        <form id="vg-form" class="image-form">
+          <div class="row">
+            <label>Провайдер
+              <select id="vg-provider"></select>
+            </label>
+            <label>Модель
+              <select id="vg-model"></select>
+            </label>
+          </div>
+          <label>Промпт
+            <textarea id="vg-prompt" required placeholder="Например: волна накатывает на рассвете, медленный проезд камеры"></textarea>
+          </label>
+          <details class="dialog-more media-advanced">
+            <summary><svg class="dialog-more-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg><span>Дополнительно</span></summary>
+            <div class="row">
+              <label>Длительность, сек
+                <input id="vg-seconds" type="number" min="1" max="15" step="1" value="4">
+              </label>
+              <label>Размер
+                <select id="vg-size">
+                  <option value="640x360">640x360</option>
+                  <option value="1280x720">1280x720</option>
+                  <option value="1920x1080">1920x1080</option>
+                  <option value="360x640">360x640</option>
+                  <option value="720x1280">720x1280</option>
+                  <option value="1080x1920">1080x1920</option>
+                  <option value="1024x1024">1024x1024</option>
+                </select>
+              </label>
+            </div>
+            <div class="row">
+              <label>Соотношение сторон
+                <select id="vg-ratio">
+                  <option value="">по размеру</option>
+                  <option value="16:9">16:9</option>
+                  <option value="9:16">9:16</option>
+                  <option value="1:1">1:1</option>
+                  <option value="4:3">4:3</option>
+                  <option value="3:4">3:4</option>
+                  <option value="21:9">21:9</option>
+                </select>
+              </label>
+              <label class="setting-option"><input id="vg-audio" type="checkbox"><span>Со звуком</span></label>
+            </div>
+          </details>
+          <div class="image-form-actions">
+            <button type="button" id="vg-clear">Очистить результат</button>
+            <button type="submit" class="primary" id="vg-generate">Сгенерировать</button>
+          </div>
+        </form>
+        <article class="image-result">
+          <div class="image-result-head">
+            <div>
+              <h3>Результат</h3>
+              <div id="vg-task-status" class="image-task-status">задача ещё не запущена</div>
+            </div>
+          </div>
+          <div id="vg-preview" class="image-preview"><div class="image-empty">Здесь появится готовое видео.</div></div>
+        </article>
+      </div>
+    </div>
   </section>
 
   <section data-tab="check">
@@ -301,6 +370,7 @@
         <div class="check-results-title">
           <h2>Результаты проверки</h2>
           <span id="check-progress-label" class="muted" hidden></span>
+          <span id="check-countdown" class="muted check-countdown" hidden></span>
         </div>
         <button type="button" id="check-recheck" class="check-back check-recheck" aria-label="Проверить снова" data-tip="Проверить снова" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 4v7h-7"></path></svg></button>
       </div>
@@ -626,10 +696,22 @@
           <p>Количество одновременных запросов при проверке отпечатка модели.</p>
           <div class="settings-grid">
             <label for="s-check-concurrency">
-              <span class="field-label">Проверять одновременно
-                <button type="button" class="field-help" data-hint="Проверки одного провайдера всегда идут по очереди. Здесь задаётся число разных провайдеров, проверяемых параллельно." aria-label="Что значит «Проверять одновременно»">?</button>
+              <span class="field-label">Провайдеров одновременно
+                <button type="button" class="field-help" data-hint="Сколько разных провайдеров проверяется параллельно." aria-label="Что значит «Провайдеров одновременно»">?</button>
               </span>
                     <span class="reset-input"><input id="s-check-concurrency" type="number" min="1" max="12" step="1" inputmode="numeric"><button type="button" class="field-reset" data-reset="s-check-concurrency" aria-label="Сбросить параллельность проверок" data-tip="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button></span>
+            </label>
+            <label for="s-check-provider-concurrency">
+              <span class="field-label">Моделей у провайдера
+                <button type="button" class="field-help" data-hint="Сколько моделей одного провайдера проверяется одновременно." aria-label="Что значит «Моделей у провайдера»">?</button>
+              </span>
+              <span class="reset-input"><input id="s-check-provider-concurrency" type="number" min="1" max="12" step="1" inputmode="numeric"><button type="button" class="field-reset" data-reset="s-check-provider-concurrency" aria-label="Сбросить параллельность проверок провайдера" data-tip="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button></span>
+            </label>
+            <label for="s-check-timeout">
+              <span class="field-label">Таймаут проверки, сек
+                <button type="button" class="field-help" data-hint="Сколько секунд ждать ответ модели на одну попытку." aria-label="Что значит «Таймаут проверки»">?</button>
+              </span>
+              <span class="reset-input"><input id="s-check-timeout" type="number" min="5" max="600" step="1" inputmode="numeric"><button type="button" class="field-reset" data-reset="s-check-timeout" aria-label="Сбросить таймаут проверки" data-tip="Сбросить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button></span>
             </label>
           </div>
         </div>
