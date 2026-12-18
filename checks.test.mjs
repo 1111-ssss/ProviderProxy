@@ -193,7 +193,7 @@ test("each result line is a card row with a hover hint listing all three candida
   assert.doesNotMatch(html, /ModelX · 99\.8% · ещё:/)
 })
 
-test("each model gets a three-step bar, and cancelled models disappear", () => {
+test("finished cards drop the progress bar, and cancelled models disappear", () => {
   const { sandbox, $ } = harness({ providers: {} })
   vm.runInContext(`renderCheckRun({ running: false, total: 3, completed: 3, results: [
     { provider: "p", model: "ok", status: "done", result: { schema: "fpd-detection-v1", rounds: [{ analysis: { decision: "scored", prediction_name: "ModelX", probability: 0.9, results: [] }, samples: [{ state: "complete" }, { state: "truncated" }, { state: "failed" }] }] } },
@@ -202,24 +202,25 @@ test("each model gets a three-step bar, and cancelled models disappear", () => {
   ] })`, sandbox)
   const html = $("check-results").innerHTML
   assert.match(html, /p \/ ok/)
-  assert.match(html, /aria-valuenow="2"/)
-  assert.equal((html.match(/<span class="is-filled"><\/span>/g) ?? []).length, 2)
+  assert.match(html, /ModelX/)
   assert.match(html, /p \/ bad/)
   assert.match(html, /timeout/)
   assert.doesNotMatch(html, /p \/ next|Проверка отменена/)
-  assert.equal((html.match(/class="check-result-bar"/g) ?? []).length, 2)
+  assert.doesNotMatch(html, /check-result-bar/)
   assert.equal($("check-progress-label").textContent, "2 / 2 · 100% · завершено")
 })
 
-test("a running card fills one step per accepted answer and shows no bar text", () => {
+test("a running card shows answer status next to the state and fills one step per accepted sample", () => {
   const { sandbox, $ } = harness({ providers: {} })
   vm.runInContext(`renderCheckRun({ running: true, total: 2, completed: 0, results: [
-    { provider: "p", model: "m", status: "running", progress: 1 },
+    { provider: "p", model: "m", status: "running", progress: 1, responses: 2, detail: "жду ответ" },
     { provider: "p", model: "q", status: "queued" },
   ] })`, sandbox)
   const html = $("check-results").innerHTML
+  assert.match(html, /проверяется · 2\/3/)
   assert.match(html, /aria-valuenow="1"/)
   assert.equal((html.match(/<span class="is-filled"><\/span>/g) ?? []).length, 1)
+  assert.match(html, /check-card-detail[^>]*>жду ответ/)
   assert.doesNotMatch(html, /Sample|has-label|check-result-bar-label/)
 })
 

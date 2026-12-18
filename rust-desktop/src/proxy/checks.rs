@@ -21,6 +21,12 @@ pub(crate) struct CheckItem {
     /// Successful samples of the 3 requested, filled in while Dubias runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<u8>,
+    /// Samples that got a 2xx reply, filled in while Dubias runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub responses: Option<u8>,
+    /// Short live status of the attempt in flight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,7 +80,7 @@ impl CheckManager {
         if inner.snapshot.running { return Err("A check batch is already running"); }
         inner.snapshot = CheckSnapshot {
             running: true, total: pairs.len(), completed: 0,
-            results: pairs.iter().map(|p| CheckItem { provider: p.provider.clone(), model: p.model.clone(), status: "queued".into(), result: None, error: None, progress: None }).collect(),
+            results: pairs.iter().map(|p| CheckItem { provider: p.provider.clone(), model: p.model.clone(), status: "queued".into(), result: None, error: None, progress: None, responses: None, detail: None }).collect(),
         };
         let (tx, rx) = tokio::sync::watch::channel(false);
         let mut item_senders = Vec::with_capacity(pairs.len());
@@ -124,7 +130,7 @@ impl CheckManager {
                         super::metrics::push_log(&state, format!("Dubias check started: {}/{}", upstream.name, upstream.model));
                         let outcome = {
                             let progress_manager = manager.clone();
-                            let progress = move |done: u8| progress_manager.set_progress(generation, index, done);
+                            let progress = move |done: u8, responses: u8, detail: String| progress_manager.set_progress(generation, index, done, responses, detail);
                             run_one(&upstream, &mut token, &mut item_token, progress).await
                         };
                         let (status, result, error) = match outcome {
@@ -159,19 +165,19 @@ impl CheckManager {
     fn mark(&self, generation: u64, index: usize, status: &str, result: Option<Value>, error: Option<String>) {
         let mut inner = self.inner.lock().unwrap();
         if inner.generation != generation { return; }
-        if let Some(item) = inner.snapshot.results.get_mut(index) { item.status=status.into(); item.result=result; item.error=error; item.progress=None; }
+        if let Some(item) = inner.snapshot.results.get_mut(index) { item.status=status.into(); item.result=result; item.error=error; item.progress=None; item.responses=None; item.detail=None; }
         inner.snapshot.completed = inner.snapshot.results.iter().filter(|i| matches!(i.status.as_str(), "done" | "error" | "cancelled")).count();
     }
-    fn set_progress(&self, generation: u64, index: usize, done: u8) {
+    fn set_progress(&self, generation: u64, index: usize, done: u8, responses: u8, detail: String) {
         let mut inner = self.inner.lock().unwrap();
         if inner.generation != generation { return; }
         if let Some(item) = inner.snapshot.results.get_mut(index) {
-            if item.status == "running" { item.progress = Some(done); }
+            if item.status == "running" { item.progress = Some(done); item.responses = Some(responses); item.detail = Some(detail); }
         }
     }
 }
 
-async fn run_one<F: Fn(u8) + Send + 'static>(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<bool>, item_cancel: &mut tokio::sync::watch::Receiver<bool>, progress: F) -> Result<Value, String> {
+async fn run_one<F: Fn(u8, u8, String) + Send + 'static>(upstream: &Upstream, cancel: &mut tokio::sync::watch::Receiver<bool>, item_cancel: &mut tokio::sync::watch::Receiver<bool>, progress: F) -> Result<Value, String> {
     if *cancel.borrow() || *item_cancel.borrow() { return Err("Check cancelled".into()); }
     let runner = runner_path()?;
     let script = latest_dubias_script().await?;
@@ -185,13 +191,15 @@ async fn run_one<F: Fn(u8) + Send + 'static>(upstream: &Upstream, cancel: &mut t
     let stdout = child.stdout.take().ok_or("Dubias stdout unavailable")?;
     let stderr = child.stderr.take().ok_or("Dubias stderr unavailable")?;
     let stdout_task = tokio::spawn(async move { let mut bytes = Vec::new(); use tokio::io::AsyncReadExt; let _ = stdout.take(64 * 1024).read_to_end(&mut bytes).await; bytes });
-    // stderr carries one line per finished attempt; the JSON report goes to a
-    // file. Counting only accepted samples feeds the three-step bar.
+    // stderr carries Dubias progress lines and the fetch events injected by
+    // headers.mjs. The report itself goes to a file. Counting only accepted
+    // samples feeds the three-step bar; fetch events tell the user whether the
+    // model is answering at all.
     let stderr_task = tokio::spawn(async move {
         use tokio::io::{AsyncBufReadExt, BufReader};
         let mut reader = BufReader::new(stderr);
         let mut bytes = Vec::new();
-        let mut accepted: HashMap<usize, bool> = HashMap::new();
+        let mut live = Live::default();
         let mut line = String::new();
         loop {
             line.clear();
@@ -199,9 +207,8 @@ async fn run_one<F: Fn(u8) + Send + 'static>(upstream: &Upstream, cancel: &mut t
                 Ok(0) => break,
                 Ok(_) => {
                     if bytes.len() < 64 * 1024 { bytes.extend_from_slice(line.as_bytes()); }
-                    if let Some((index, ok)) = sample_progress(&line) {
-                        accepted.insert(index, ok);
-                        progress(accepted.values().filter(|ok| **ok).count() as u8);
+                    if live.apply(&line) {
+                        progress(live.accepted(), live.answered(), live.detail());
                     }
                 }
                 Err(_) => break,
@@ -287,6 +294,101 @@ fn flag_empty_samples(report: &mut Value) {
     }
 }
 
+/// State of the attempts currently in flight, built from Dubias stderr lines
+/// and fetch events emitted by headers.mjs.
+#[derive(Default)]
+struct Live {
+    // Sample index -> (accepted, got a reply)
+    attempts: HashMap<usize, (bool, bool)>,
+    // Request id from headers.mjs -> sample index
+    pending: HashMap<u64, usize>,
+    // Request body key -> sample index, so a retry maps to the same sample
+    keys: HashMap<String, usize>,
+    order: Vec<(u64, usize)>,
+    tail: Option<String>,
+}
+
+impl Live {
+    fn apply(&mut self, raw: &str) -> bool {
+        if let Some(event) = fetch_event(raw) {
+            match event {
+                FetchEvent::Start { id, key } => {
+                    // Dubias runs samples one at a time (-p 1), so each new
+                    // request body is the next sample; retries repeat the key.
+                    let next = self.keys.len() + 1;
+                    let index = *self.keys.entry(key).or_insert(next);
+                    self.pending.insert(id, index);
+                    self.order.push((id, index));
+                    self.tail = None;
+                    return true;
+                }
+                FetchEvent::Headers { id, ok } => {
+                    if let Some(&index) = self.pending.get(&id) {
+                        if ok { self.attempts.entry(index).or_insert((false, false)).1 = true; }
+                        self.tail = Some(if ok { "ответ получен, читаю тело…".into() } else { "провайдер вернул ошибку".into() });
+                    }
+                    return true;
+                }
+                FetchEvent::First { id } => {
+                    if self.pending.contains_key(&id) {
+                        self.tail = Some("ответ пошёл, читаю…".into());
+                    }
+                    return true;
+                }
+                FetchEvent::Error { id } => {
+                    if self.pending.contains_key(&id) {
+                        self.tail = Some("ошибка сети".into());
+                    }
+                    return true;
+                }
+                FetchEvent::End { id } => {
+                    self.pending.remove(&id);
+                    self.order.retain(|(request, _)| *request != id);
+                    self.tail = None;
+                    return true;
+                }
+            }
+        }
+        if let Some((index, ok)) = sample_progress(raw) {
+            self.attempts.entry(index).and_modify(|entry| entry.0 = ok).or_insert((ok, ok));
+            self.tail = None;
+            return true;
+        }
+        false
+    }
+    fn accepted(&self) -> u8 { self.attempts.values().filter(|(ok, _)| *ok).count() as u8 }
+    fn answered(&self) -> u8 { self.attempts.values().filter(|(_, got)| *got).count() as u8 }
+    fn detail(&self) -> String {
+        if let Some(tail) = &self.tail { return tail.clone(); }
+        if self.answered() == 0 { return "модель ещё не ответила".into(); }
+        if !self.order.is_empty() { return "жду ответ".into(); }
+        String::new()
+    }
+}
+
+enum FetchEvent {
+    Start { id: u64, key: String },
+    Headers { id: u64, ok: bool },
+    First { id: u64 },
+    Error { id: u64 },
+    End { id: u64 },
+}
+
+fn fetch_event(raw: &str) -> Option<FetchEvent> {
+    let text = raw.trim();
+    let payload = text.strip_prefix("\u{1f}PP ")?;
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let id = value.get("id")?.as_u64()?;
+        match value.get("event")?.as_str()? {
+        "start" => Some(FetchEvent::Start { id, key: value.get("key").and_then(Value::as_str).map(str::to_owned)? }),
+        "headers" => Some(FetchEvent::Headers { id, ok: value.get("status").and_then(Value::as_u64).is_some_and(|status| (200..300).contains(&status)) }),
+        "first" => Some(FetchEvent::First { id }),
+        "error" => Some(FetchEvent::Error { id }),
+        "end" => Some(FetchEvent::End { id }),
+        _ => None,
+    }
+}
+
 fn sample_progress(raw: &str) -> Option<(usize, bool)> {
     let mut line = String::new();
     let mut escape = false;
@@ -295,9 +397,12 @@ fn sample_progress(raw: &str) -> Option<(usize, bool)> {
         if ch == '\u{1b}' { escape = true; continue; }
         if !ch.is_control() { line.push(ch); }
     }
-    let rest = line.split("Sample ").nth(1)?;
-    let index: usize = rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()?;
-    let tail = &rest[rest.chars().take_while(char::is_ascii_digit).count()..];
+    let marker = "Sample ";
+    let start = line.find(marker)? + marker.len();
+    let rest = &line[start..];
+    let index_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let index: usize = rest[..index_len].parse().ok()?;
+    let tail = &rest[index_len..];
     let ok = tail.contains(": Complete (") || tail.contains(": Capped (");
     let failed = tail.contains(": Failed (") || tail.contains(": Cancelled (");
     (ok || failed).then_some((index, ok))
@@ -332,7 +437,7 @@ fn safe_error(stderr: &str, stdout: &str, upstream: &Upstream, code: Option<i32>
     }
     fn clean(line: &str) -> Option<String> {
         let line = line.trim();
-        if line.len() <= 2 || line.starts_with("at ") || line.starts_with("node:") || line.starts_with("file://")
+        if line.len() <= 2 || line.starts_with('\u{1f}') || line.starts_with("at ") || line.starts_with("node:") || line.starts_with("file://")
             || line.starts_with("Use --help") || line.starts_with('^') || (line.starts_with('"') && line.contains("\":")) {
             return None;
         }
@@ -557,7 +662,7 @@ mod tests {
         let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
         let (_tx, mut rx) = tokio::sync::watch::channel(false);
         let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
-        let result = run_one(&upstream, &mut rx, &mut item_rx, |_| {}).await.unwrap();
+        let result = run_one(&upstream, &mut rx, &mut item_rx, |_, _, _| {}).await.unwrap();
         assert_eq!(result["schema"], "fpd-detection-v1");
         assert!(result["rounds"].is_array());
         std::env::remove_var("PP_DUBIAS_RUNNER");
@@ -582,7 +687,7 @@ mod tests {
         let upstream = Upstream { name: "p".into(), base_url: "http://127.0.0.1:1/v1".into(), model: "m".into(), api_key: "fake".into(), headers: HashMap::new() };
         let (_tx, mut rx) = tokio::sync::watch::channel(false);
         let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
-        let result = run_one(&upstream, &mut rx, &mut item_rx, |_| {}).await.unwrap();
+        let result = run_one(&upstream, &mut rx, &mut item_rx, |_, _, _| {}).await.unwrap();
         assert_eq!(result["rounds"][0]["error"], "sample timeout");
         std::env::remove_var("PP_DUBIAS_RUNNER");
         std::env::remove_var("PP_DUBIAS_SCRIPT");
@@ -608,9 +713,9 @@ mod tests {
         let (_item_tx, mut item_rx) = tokio::sync::watch::channel(false);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = seen.clone();
-        let result = run_one(&upstream, &mut rx, &mut item_rx, move |done| sink.lock().unwrap().push(done)).await.unwrap();
+        let result = run_one(&upstream, &mut rx, &mut item_rx, move |done, responses, _detail| sink.lock().unwrap().push((done, responses))).await.unwrap();
         assert_eq!(result["rounds"][0]["error"], "HTTP 503");
-        assert_eq!(*seen.lock().unwrap(), vec![1]);
+        assert_eq!(*seen.lock().unwrap(), vec![(1, 1)]);
         std::env::remove_var("PP_DUBIAS_RUNNER");
         std::env::remove_var("PP_DUBIAS_SCRIPT");
         std::fs::remove_dir_all(directory).unwrap();
@@ -691,10 +796,41 @@ mod tests {
     }
 
     #[test]
+    fn live_status_tracks_answers_and_hang() {
+        let mut live = Live::default();
+        live.apply("\u{1f}PP {\"event\":\"start\",\"id\":1,\"key\":\"a\"}\n");
+        assert_eq!((live.accepted(), live.answered()), (0, 0));
+        assert_eq!(live.detail(), "модель ещё не ответила");
+        live.apply("\u{1f}PP {\"event\":\"headers\",\"id\":1,\"status\":200}\n");
+        assert_eq!(live.answered(), 1);
+        assert_eq!(live.detail(), "ответ получен, читаю тело…");
+        live.apply("\u{1f}PP {\"event\":\"end\",\"id\":1}\n");
+        assert_eq!(live.detail(), "");
+        live.apply("[1/1] Sample 1: Failed (0/320) · fetch failed\n");
+        assert_eq!((live.accepted(), live.answered()), (0, 1));
+        // Retry of the same sample reuses the sample slot.
+        live.apply("\u{1f}PP {\"event\":\"start\",\"id\":2,\"key\":\"a\"}\n");
+        live.apply("\u{1f}PP {\"event\":\"headers\",\"id\":2,\"status\":503}\n");
+        assert_eq!(live.detail(), "провайдер вернул ошибку");
+        assert_eq!(live.answered(), 1);
+        live.apply("\u{1f}PP {\"event\":\"end\",\"id\":2}\n");
+        live.apply("[1/1] Sample 1 (retry 1/2): Failed (0/320) · Too few valid numbers\n");
+        assert_eq!(live.answered(), 1);
+        live.apply("\u{1f}PP {\"event\":\"start\",\"id\":3,\"key\":\"a\"}\n");
+        live.apply("[1/1] Sample 1 (retry 2/2): Capped (320/320)\n");
+        assert_eq!(live.accepted(), 1);
+        assert_eq!(live.detail(), "жду ответ");
+        live.apply("\u{1f}PP {\"event\":\"start\",\"id\":4,\"key\":\"b\"}\n");
+        assert_eq!(live.detail(), "жду ответ");
+    }
+
+    #[test]
     fn sample_progress_counts_only_accepted_answers() {
         assert_eq!(sample_progress("[1/1] Sample 1: Complete (293/293)\n"), Some((1, true)));
         assert_eq!(sample_progress("[1/1] Sample 2 (retry 1/2): Capped (321/321)"), Some((2, true)));
-        assert_eq!(sample_progress("\u{1b}[2K[1/1] Sample 3: Failed (0/320) · Too few valid numbers"), Some((3, false)));
+        assert_eq!(sample_progress("\u{1b}[2K[1/1] Sample 3: Failed (0/320) · Too few valid numbers: 0; need at least 176."), Some((3, false)));
+        assert_eq!(sample_progress("[1/1] Sample 2: Failed (0/311) · fetch failed"), Some((2, false)));
+        assert_eq!(sample_progress("[1/1] Sample 2: Failed (0/311) · Timed out after 180s waiting for the JSON response."), Some((2, false)));
         assert_eq!(sample_progress("[1/1] Sample 1: Cancelled (0/320)"), Some((1, false)));
         assert_eq!(sample_progress("[1/1] Not scored: No valid samples."), None);
         assert_eq!(sample_progress("Some unrelated dashboard line"), None);

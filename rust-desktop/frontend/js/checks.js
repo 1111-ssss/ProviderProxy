@@ -108,7 +108,10 @@ function checkPredictionLines(result) {
   return lines.length ? lines : [{ error: "нет результатов анализа" }]
 }
 function checkVerdict(item) {
-  if (item.status === "running") return { text: "проверяется", tone: "" }
+  if (item.status === "running") {
+    const answered = Math.max(0, Math.min(3, Number(item.responses ?? 0)))
+    return { text: `проверяется · ${answered}/3`, tone: "" }
+  }
   if (item.status === "queued") return { text: "в очереди", tone: "" }
   if (item.status === "cancelled") return { text: "отменено", tone: "error" }
   if (item.status === "error") return { text: "ошибка", tone: "error" }
@@ -119,15 +122,11 @@ function checkVerdict(item) {
   const errors = rounds.some((round) => round.error || (round.samples ?? []).some((sample) => sample.error))
   const scored = analyses.some((analysis) => analysis.decision === "scored")
   const partial = analyses.some((analysis) => analysis.decision === "partial")
-  if (errors) return { text: scored ? "готово с ошибками" : "не посчитано", tone: scored ? "warning" : "" }
+  const noScored = !scored && errors
+  if (noScored) return { text: "не посчитано", tone: "" }
+  if (errors) return { text: "готово с ошибками", tone: "warning" }
   if (!scored) return { text: partial ? "частично" : "без результата", tone: partial ? "warning" : "" }
   return { text: "готово", tone: "done" }
-}
-// The bar has three steps: one per requested sample, filled only by answers
-// Dubias accepted.
-function checkSampleCount(result) {
-  const samples = (Array.isArray(result?.rounds) ? result.rounds : []).flatMap((round) => Array.isArray(round.samples) ? round.samples : [])
-  return Math.min(3, samples.filter((sample) => sample.state === "complete" || sample.state === "truncated").length)
 }
 function checkErrorText(value) { return String(value ?? "неизвестная ошибка").replace(/\s+/g, " ").trim() }
 function renderCheckView() {
@@ -163,7 +162,8 @@ function renderCheckRun(run = checkState.run) {
     const queued = item.status === "queued"
     const verdict = checkVerdict(item)
     const rowClass = failed ? "is-error" : verdict.tone ? `is-${verdict.tone}` : running ? "is-running" : queued ? "is-queued" : "is-neutral"
-    const filled = failed ? 0 : running || queued ? Math.max(0, Math.min(3, item.progress ?? 0)) : checkSampleCount(item.result)
+    const filled = running || queued ? Math.max(0, Math.min(3, item.progress ?? 0)) : 0
+    const detail = running ? checkErrorText(item.detail ?? "") : ""
     const lines = failed ? [] : checkPredictionLines(item.result)
     const error = (text) => `<p class="check-card-error" data-tip="${checkAttr(text)}">${esc(checkErrorText(text))}</p>`
     const body = failed
@@ -176,8 +176,11 @@ function renderCheckRun(run = checkState.run) {
             : `<div class="check-card-line" data-tip="${checkAttr(line.title)}" data-tip-html="${checkAttr(line.hint)}"><span>${esc(line.name)}</span><strong>${esc(line.percent)}</strong></div>`).join("")}</div>`
         : item.status === "done" ? `<p class="check-card-status">нет отчёта</p>` : ""
     const cancel = run.running && (running || queued) ? `<button type="button" class="check-card-cancel" data-check-cancel-provider="${checkAttr(item.provider)}" data-check-cancel-model="${checkAttr(item.model)}"${checkState.cancelling.has(checkKey(item.provider, item.model)) ? " disabled" : ""}>Отменить</button>` : ""
-    const bar = `<div class="check-result-bar" role="progressbar" aria-label="Ответы ${checkAttr(item.provider)} / ${checkAttr(item.model)}" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${filled}">${[0, 1, 2].map((step) => `<span${step < filled ? ' class="is-filled"' : ""}></span>`).join("")}</div>`
-    return `<article class="check-card ${rowClass}"><div class="check-card-head"><strong data-tip="${checkAttr(`${item.provider} / ${item.model}`)}">${esc(item.provider)} / ${esc(item.model)}</strong><span class="check-card-state">${esc(verdict.text)}</span>${cancel}</div>${body}${bar}</article>`
+    const bar = running
+      ? `<div class="check-result-bar" role="progressbar" aria-label="Принятые ответы ${checkAttr(item.provider)} / ${checkAttr(item.model)}" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${filled}">${[0, 1, 2].map((step) => `<span${step < filled ? ' class="is-filled"' : ""}></span>`).join("")}</div>`
+      : ""
+    const note = detail ? `<p class="check-card-note check-card-detail" data-tip="${checkAttr(detail)}">${esc(detail)}</p>` : ""
+    return `<article class="check-card ${rowClass}"><div class="check-card-head"><strong data-tip="${checkAttr(`${item.provider} / ${item.model}`)}">${esc(item.provider)} / ${esc(item.model)}</strong><span class="check-card-state">${esc(verdict.text)}</span>${cancel}</div>${body}${bar}${note}</article>`
   }).join("")
   $("check-results").querySelectorAll("[data-check-cancel-provider]").forEach((button) => {
     button.onclick = () => cancelCheckItem(button.dataset.checkCancelProvider, button.dataset.checkCancelModel)
