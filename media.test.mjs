@@ -48,3 +48,50 @@ test("video models are omitted from direct chat model expansion", () => {
   context.cfg.providers.p.modelInfo.video = { kind: "video" }
   assert.deepEqual(Array.from(vm.runInContext('directModelIds("p", { all: true })', context)), ["chat"])
 })
+
+test("completed video loads content through the authenticated api instead of a bare video src", async () => {
+  const elements = new Map()
+  const element = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id, innerHTML: "", textContent: "", value: "", checked: false, disabled: false,
+        dataset: {},
+        closest: () => ({ classList: { toggle() {} } }),
+      })
+    }
+    return elements.get(id)
+  }
+  const videoSource = readFileSync(new URL("images.js", frontend), "utf8")
+  const calls = []
+  let contentOk = true
+  const context = vm.createContext({
+    $: element,
+    document: { querySelectorAll: () => [] },
+    esc: String,
+    flash() {},
+    api: async (path) => {
+      calls.push(path)
+      return contentOk
+        ? { ok: true, status: 200, blob: async () => ({ size: 3 }) }
+        : { ok: false, status: 500 }
+    },
+    URL: {
+      createObjectURL: () => "blob:video-1",
+      revokeObjectURL() {},
+    },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    cfg: { providers: {} },
+    isVideoModel: () => true,
+    imageErrorMessage: () => "error",
+  })
+  vm.runInContext(videoSource.slice(videoSource.indexOf("let videoState")), context)
+  vm.runInContext('videoState.provider = "p"; videoState.taskId = "t1"', context)
+  await vm.runInContext('showVideoContent("p", "t1", "http://provider/video.mp4")', context)
+  assert.deepEqual(calls, ["/api/video-tasks/p/t1/content"])
+  assert.match(element("vg-preview").innerHTML, /src="blob:video-1"/)
+
+  contentOk = false
+  await vm.runInContext('showVideoContent("p", "t1", "http://provider/video.mp4")', context)
+  assert.match(element("vg-preview").innerHTML, /src="http:\/\/provider\/video\.mp4"/)
+})

@@ -216,10 +216,15 @@ function renderVideoGenerator() {
 function videoErrorMessage(payload, response) {
   return imageErrorMessage(payload, response)
 }
+function clearVideoObjectUrl() {
+  if (videoState.objectUrl) URL.revokeObjectURL(videoState.objectUrl)
+  videoState.objectUrl = null
+}
 function renderVideoResult(message = "задача ещё не запущена", url = null) {
   $("vg-task-status").textContent = message
   $("vg-preview").closest(".image-result").classList.toggle("is-error", /^ошибка/i.test(message))
   if (!url) {
+    clearVideoObjectUrl()
     $("vg-preview").innerHTML = `<div class="image-empty">${esc(message === "задача ещё не запущена" ? "Здесь появится готовое видео." : "Результат ещё не готов.")}</div>`
     return
   }
@@ -228,6 +233,23 @@ function renderVideoResult(message = "задача ещё не запущена"
 function clearVideoPolling() {
   if (videoState.pollTimer) clearTimeout(videoState.pollTimer)
   videoState.pollTimer = null
+}
+// The content endpoint needs the proxy token, which a plain <video src> cannot
+// send, so fetch it through api() and hand the element a local blob URL.
+async function showVideoContent(provider, taskId, fallbackUrl) {
+  try {
+    const response = await api(`/api/video-tasks/${encodeURIComponent(provider)}/${encodeURIComponent(taskId)}/content`)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const blob = await response.blob()
+    if (videoState.provider !== provider || videoState.taskId !== taskId) return
+    clearVideoObjectUrl()
+    videoState.objectUrl = URL.createObjectURL(blob)
+    renderVideoResult("готово", videoState.objectUrl)
+  } catch (error) {
+    if (videoState.provider !== provider || videoState.taskId !== taskId) return
+    if (fallbackUrl) return renderVideoResult("готово", fallbackUrl)
+    throw error
+  }
 }
 async function pollVideoTask(provider, taskId) {
   if (videoState.provider !== provider || videoState.taskId !== taskId) return
@@ -239,8 +261,7 @@ async function pollVideoTask(provider, taskId) {
     const progress = Number.isFinite(Number(payload.progress)) ? Number(payload.progress) : null
     if (status === "completed") {
       clearVideoPolling()
-      const contentUrl = `/api/video-tasks/${encodeURIComponent(provider)}/${encodeURIComponent(taskId)}/content`
-      renderVideoResult("готово", payload.url || contentUrl)
+      await showVideoContent(provider, taskId, payload.url || null)
       return
     }
     if (status === "failed" || status === "error" || status === "cancelled") {
@@ -284,6 +305,7 @@ $("vg-form").onsubmit = async (event) => {
   if (!provider || !model) return flash(false, "сначала выбери провайдера и видео-модель")
   if (!prompt) return flash(false, "впиши промпт")
   clearVideoPolling()
+  clearVideoObjectUrl()
   videoState.taskId = null
   renderVideoResult(`отправляю в videos…`)
   const body = {
