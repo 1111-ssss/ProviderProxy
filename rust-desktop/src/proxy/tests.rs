@@ -701,6 +701,7 @@ async fn streams_a_long_russian_answer_without_cutting_it_off() {
         &path,
         json!({
             "port": 0,
+            "retryForever": false,
             "opencodeConfig": opencode.display().to_string(),
             "providers": { "p": { "baseURL": format!("http://127.0.0.1:{upstream_port}/v1"), "apiKey": "k" } },
             "models": { "chain": { "upstreams": [{ "provider": "p", "model": "m" }] } }
@@ -847,6 +848,7 @@ async fn counts_a_passed_through_400_as_an_error() {
         &path,
         json!({
             "port": 0,
+            "retryForever": false,
             "opencodeConfig": opencode.display().to_string(),
             "providers": { "p": { "baseURL": format!("http://127.0.0.1:{upstream_port}/v1"), "apiKey": "k" } },
             "models": { "chain": { "upstreams": [{ "provider": "p", "model": "m" }] } }
@@ -994,6 +996,7 @@ async fn counts_requests_per_harness_session() {
         &path,
         json!({
             "port": 0,
+            "retryForever": false,
             "opencodeConfig": opencode.display().to_string(),
             "providers": { "p": { "baseURL": format!("http://127.0.0.1:{upstream_port}/v1"), "apiKey": "k" } },
             "models": { "chain": { "upstreams": [{ "provider": "p", "model": "m" }] } }
@@ -1182,6 +1185,7 @@ async fn a_network_error_does_not_steal_an_earlier_ok() {
         &path,
         json!({
             "port": 0,
+            "retryForever": false,
             "opencodeConfig": opencode.display().to_string(),
             "providers": {
                 "good": { "baseURL": format!("http://127.0.0.1:{upstream_port}/v1"), "apiKey": "k" },

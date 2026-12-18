@@ -395,6 +395,7 @@ async fn forwards_sse_body_headers_and_usage() {
     ))
     .await;
     let proxy = TestProxy::start(json!({
+        "retryForever": false,
         "providers": {"local": {"baseURL": upstream.base_url}},
         "models": {"stream": {"upstreams": [{"provider": "local", "model": "actual-model"}]}}
     }))
@@ -675,6 +676,7 @@ async fn image_suggestions_use_connections_not_the_cached_catalog_or_legacy_allo
 #[tokio::test]
 async fn keeps_error_responses_for_unknown_and_empty_chains() {
     let proxy = TestProxy::start(json!({
+        "retryForever": false,
         "providers": {},
         "models": {"empty": {"upstreams": []}}
     }))
@@ -1830,6 +1832,7 @@ async fn an_unusable_model_gets_three_tries_inside_one_request() {
     ))
     .await;
     let proxy = TestProxy::start(json!({
+        "retryForever": false,
         "providers": {"p": {"baseURL": broken.base_url}},
         "models": {"chain": {"upstreams": [{"provider": "p", "model": "m"}]}}
     }))

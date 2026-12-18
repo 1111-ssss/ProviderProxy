@@ -418,7 +418,7 @@ function renderSettings() {
   $("s-stream-idle").value = cfg.streamIdleTimeoutSec ?? 90
   $("s-session-gap").value = cfg.sessionIdleGapSec ?? 300
   $("s-pending-buffer").value = String(cfg.pendingBufferBytes ?? 8388608)
-  $("s-retry-forever").checked = cfg.retryForever === true
+  $("s-retry-forever").checked = cfg.retryForever !== false
   syncResetVisibility()
   $("s-version").textContent = cfg.appVersion ?? "-"
   $("s-theme-current").textContent = themeLabel(settings.theme)
@@ -1386,7 +1386,7 @@ function syncResetVisibility() {
     const id = button.dataset.reset
     const control = $(id)
     if (!control) return
-    if (id === "s-retry-forever") button.hidden = !control.checked
+    if (id === "s-retry-forever") button.hidden = control.checked
     else if (id === "oc-path") button.hidden = control.value === opencodeConfigDefault
     else if (id === "oc-provider") button.hidden = control.value === DEFAULT_OPENCODE_PROVIDER
     else button.hidden = control.value === SETTINGS_RESET_DEFAULTS[id]
@@ -1415,7 +1415,7 @@ document.querySelectorAll("[data-reset]").forEach((button) => {
     else if (id === "s-check-concurrency") delete appSettings().checkConcurrency
     else if (id === "s-check-provider-concurrency") delete appSettings().checkProviderConcurrency
     else if (id === "s-check-timeout") delete appSettings().checkTimeoutSec
-    if (id === "s-retry-forever") $(id).checked = false
+    if (id === "s-retry-forever") $(id).checked = true
     else if (id === "s-pending-buffer") $(id).value = "8388608"
     else if (id === "s-check-concurrency") $(id).value = "3"
     else if (id === "s-check-provider-concurrency") $(id).value = "1"

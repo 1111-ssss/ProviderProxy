@@ -561,9 +561,9 @@ test("confirmed setting resets remove overrides and restore defaults", async () 
   assert.equal(limit.saves, 1)
   assert.equal(limit.renders, 1)
 
-  const retry = await runReset("s-retry-forever", { retryForever: true })
+  const retry = await runReset("s-retry-forever", { retryForever: false })
   assert.equal(retry.cfg.retryForever, undefined)
-  assert.equal(retry.controls["s-retry-forever"].checked, false)
+  assert.equal(retry.controls["s-retry-forever"].checked, true)
 
   const buffer = await runReset("s-pending-buffer", { pendingBufferBytes: 16384 })
   assert.equal(buffer.cfg.pendingBufferBytes, undefined)
@@ -579,7 +579,7 @@ test("reset buttons appear only for non-default values, using the backend defaul
   const controls = {
     "s-port": { value: "8787" },
     "s-limit": { value: "300" },
-    "s-retry-forever": { checked: false },
+    "s-retry-forever": { checked: true },
     "s-pending-buffer": { value: "8388608" },
     "oc-path": { value: "~/.config/opencode/opencode.json" },
     "oc-provider": { value: "provider-proxy" },
@@ -598,7 +598,7 @@ test("reset buttons appear only for non-default values, using the backend defaul
   // The backend default is .json here: the .jsonc constant must not win.
   controls["oc-path"].value = "~/.config/opencode/opencode.jsonc"
   controls["s-port"].value = "9000"
-  controls["s-retry-forever"].checked = true
+  controls["s-retry-forever"].checked = false
   vm.runInContext("syncResetVisibility()", sandbox)
   assert.equal(buttons["oc-path"].hidden, false, "any path other than the effective default shows reset")
   assert.equal(buttons["s-port"].hidden, false)

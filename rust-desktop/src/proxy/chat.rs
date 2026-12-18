@@ -363,7 +363,7 @@ fn retry_forever_enabled(state: &AppState) -> bool {
         .unwrap()
         .get("retryForever")
         .and_then(Value::as_bool)
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 /// Sleeps, but wakes up early when the client hangs up: an abandoned stream
@@ -768,7 +768,7 @@ pub(super) async fn chat_completions(
         .unwrap()
         .get("retryForever")
         .and_then(Value::as_bool)
-        .unwrap_or(false);
+        .unwrap_or(true);
     // A chain of one has nowhere to fail over to, so its blocks are kept short
     // by `singleCooldownSec` below; retry mode itself still applies, because the
     // user asked for "repeat until answered" and a single model is still that.
