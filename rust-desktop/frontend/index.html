@@ -208,13 +208,8 @@
   <section data-tab="images">
     <div class="section-head">
       <h2>Медиа</h2>
-      <button type="button" class="field-help" data-hint="Генерация изображений. Модели видео отмечены отдельной иконкой на вкладке «Подключения»." aria-label="Что на вкладке «Медиа»">?</button>
+      <button type="button" class="field-help" data-hint="Генерация изображений и видео. Модели изображений и видео отмечены иконками на вкладке «Подключения»." aria-label="Что на вкладке «Медиа»">?</button>
     </div>
-    <div class="log-filter-tabs media-tabs" role="tablist" aria-label="Тип медиа">
-      <button type="button" class="active" data-media-tab="image" role="tab" aria-selected="true">Изображения</button>
-      <button type="button" data-media-tab="video" role="tab" aria-selected="false">Видео</button>
-    </div>
-    <div class="media-panel" data-media-panel="image">
     <div class="provider-picker">
       <div class="filter-bar">
         <label class="search-field">
@@ -223,7 +218,7 @@
           <button id="ig-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
         </label>
       </div>
-      <div id="ig-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры с моделями изображений"></div>
+      <div id="ig-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры с моделями изображений и видео"></div>
     </div>
     <div class="row">
       <span class="muted">выбран:</span>
@@ -237,58 +232,31 @@
         <label>Промпт
           <textarea id="ig-prompt" required placeholder="Например: футуристический киберпанк-город ночью, кинематографичный свет"></textarea>
         </label>
-        <details class="dialog-more media-advanced">
-          <summary><svg class="dialog-more-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg><span>Дополнительно</span></summary>
-          <div class="row">
-          <label>Соотношение сторон
-            <select id="ig-ratio">
-              <option value="square">square</option>
-              <option value="portrait">portrait</option>
-              <option value="landscape">landscape</option>
-            </select>
+        <div id="ig-image-fields" class="image-kind-fields">
+          <details class="dialog-more media-advanced">
+            <summary><svg class="dialog-more-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg><span>Дополнительно</span></summary>
+            <div class="row">
+              <label>Соотношение сторон
+                <select id="ig-ratio">
+                  <option value="square">square</option>
+                  <option value="portrait">portrait</option>
+                  <option value="landscape">landscape</option>
+                </select>
+              </label>
+              <label><span class="image-field-heading">Размер <span class="muted">(необязательно)</span></span>
+                <input id="ig-size" placeholder="1024x768">
+              </label>
+            </div>
+          </details>
+          <label class="image-file-row"><span class="image-field-heading">Файл-референс <span class="muted">(необязательно, загрузится как base64)</span></span>
+            <input id="ig-image-file" type="file" accept="image/*">
+            <span id="ig-image-file-name" class="image-reference-name"></span>
           </label>
-          <label><span class="image-field-heading">Размер <span class="muted">(необязательно)</span></span>
-            <input id="ig-size" placeholder="1024x768">
+          <label class="image-url-row"><span class="image-field-heading">Или URL/base64 референса <span class="muted">(необязательно)</span></span>
+            <input id="ig-image" placeholder="https://… или data:image/png;base64,…">
           </label>
-          </div>
-        </details>
-        <label class="image-file-row"><span class="image-field-heading">Файл-референс <span class="muted">(необязательно, загрузится как base64)</span></span>
-          <input id="ig-image-file" type="file" accept="image/*">
-          <span id="ig-image-file-name" class="image-reference-name"></span>
-        </label>
-        <label class="image-url-row"><span class="image-field-heading">Или URL/base64 референса <span class="muted">(необязательно)</span></span>
-          <input id="ig-image" placeholder="https://… или data:image/png;base64,…">
-        </label>
-        <div class="image-form-actions">
-          <button type="button" id="ig-clear">Очистить результат</button>
-          <button type="submit" class="primary" id="ig-generate">Сгенерировать</button>
         </div>
-      </form>
-      <article class="image-result">
-        <div class="image-result-head">
-          <div>
-            <h3>Результат</h3>
-            <div id="ig-task-status" class="image-task-status">задача ещё не запущена</div>
-          </div>
-        </div>
-        <div id="ig-preview" class="image-preview"><div class="image-empty">Здесь появится готовое изображение.</div></div>
-      </article>
-    </div>
-    </div>
-    <div class="media-panel" data-media-panel="video" hidden>
-      <div class="image-layout">
-        <form id="vg-form" class="image-form">
-          <div class="row">
-            <label>Провайдер
-              <select id="vg-provider"></select>
-            </label>
-            <label>Модель
-              <select id="vg-model"></select>
-            </label>
-          </div>
-          <label>Промпт
-            <textarea id="vg-prompt" required placeholder="Например: волна накатывает на рассвете, медленный проезд камеры"></textarea>
-          </label>
+        <div id="ig-video-fields" class="image-kind-fields" hidden>
           <details class="dialog-more media-advanced">
             <summary><svg class="dialog-more-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg><span>Дополнительно</span></summary>
             <div class="row">
@@ -322,21 +290,21 @@
               <label class="setting-option"><input id="vg-audio" type="checkbox"><span>Со звуком</span></label>
             </div>
           </details>
-          <div class="image-form-actions">
-            <button type="button" id="vg-clear">Очистить результат</button>
-            <button type="submit" class="primary" id="vg-generate">Сгенерировать</button>
+        </div>
+        <div class="image-form-actions">
+          <button type="button" id="ig-clear">Очистить результат</button>
+          <button type="submit" class="primary" id="ig-generate">Сгенерировать</button>
+        </div>
+      </form>
+      <article class="image-result">
+        <div class="image-result-head">
+          <div>
+            <h3>Результат</h3>
+            <div id="ig-task-status" class="image-task-status">задача ещё не запущена</div>
           </div>
-        </form>
-        <article class="image-result">
-          <div class="image-result-head">
-            <div>
-              <h3>Результат</h3>
-              <div id="vg-task-status" class="image-task-status">задача ещё не запущена</div>
-            </div>
-          </div>
-          <div id="vg-preview" class="image-preview"><div class="image-empty">Здесь появится готовое видео.</div></div>
-        </article>
-      </div>
+        </div>
+        <div id="ig-preview" class="image-preview"><div class="image-empty">Здесь появится готовое изображение.</div></div>
+      </article>
     </div>
   </section>
 

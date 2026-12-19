@@ -49,6 +49,74 @@ test("video models are omitted from direct chat model expansion", () => {
   assert.deepEqual(Array.from(vm.runInContext('directModelIds("p", { all: true })', context)), ["chat"])
 })
 
+test("media form switches fields by the selected model kind and posts video to the video endpoint", async () => {
+  const elements = new Map()
+  const element = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        id, innerHTML: "", textContent: "", value: "", checked: false, disabled: false, hidden: false,
+        dataset: {}, files: [], focus() {}, setSelectionRange() {},
+        closest: () => ({ classList: { toggle() {} } }),
+        querySelectorAll: () => [],
+      })
+    }
+    return elements.get(id)
+  }
+  const videoSource = readFileSync(new URL("images.js", frontend), "utf8")
+  const calls = []
+  const context = vm.createContext({
+    $: element,
+    document: { querySelectorAll: () => [] },
+    esc: (value) => String(value ?? ""),
+    flash() {},
+    save() {},
+    api: async (path, options) => {
+      calls.push([path, options?.body ? JSON.parse(options.body) : null])
+      return { ok: true, json: async () => ({ id: "task-9", status: "queued" }) }
+    },
+    URL: { createObjectURL: () => "blob:x", revokeObjectURL() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    cfg: { providers: { p: { models: ["pic", "vid"], modelInfo: { pic: { type: "image" }, vid: { type: "video" } } } } },
+    imageSettings: () => ({}),
+    emptyStateHtml: (message) => message,
+    isImageModel: (_provider, id) => id === "pic",
+    isVideoModel: (_provider, id) => id === "vid",
+    imageModelEndpoint: () => "images/generations",
+    imageResultValue: () => null,
+    imageTaskStatus: () => "queued",
+    imageErrorMessage: () => "error",
+    apiErrorMessage: () => "error",
+    renderImageGenerator: () => {},
+  })
+  vm.runInContext(videoSource, context)
+  vm.runInContext('imageState.provider = "p"', context)
+  element("ig-task-status").textContent = "задача ещё не запущена"
+
+  element("ig-model").value = "pic"
+  vm.runInContext("renderMediaKind()", context)
+  assert.equal(element("ig-image-fields").hidden, false)
+  assert.equal(element("ig-video-fields").hidden, true)
+
+  element("ig-model").value = "vid"
+  vm.runInContext("renderMediaKind()", context)
+  assert.equal(element("ig-image-fields").hidden, true)
+  assert.equal(element("ig-video-fields").hidden, false)
+  assert.match(element("ig-preview").innerHTML, /готовое видео/)
+
+  element("ig-prompt").value = "wave"
+  element("vg-seconds").value = "6"
+  element("vg-size").value = "1280x720"
+  element("vg-ratio").value = "16:9"
+  element("vg-audio").checked = true
+  await element("ig-form").onsubmit({ preventDefault() {} })
+  assert.equal(calls[0][0], "/api/video-tasks")
+  assert.deepEqual(calls[0][1], {
+    provider: "p", model: "vid", prompt: "wave",
+    seconds: 6, size: "1280x720", ratio: "16:9", audio: true,
+  })
+})
+
 test("completed video loads content through the authenticated api instead of a bare video src", async () => {
   const elements = new Map()
   const element = (id) => {
@@ -63,7 +131,6 @@ test("completed video loads content through the authenticated api instead of a b
   }
   const videoSource = readFileSync(new URL("images.js", frontend), "utf8")
   const calls = []
-  let contentOk = true
   const context = vm.createContext({
     $: element,
     document: { querySelectorAll: () => [] },
@@ -71,9 +138,7 @@ test("completed video loads content through the authenticated api instead of a b
     flash() {},
     api: async (path) => {
       calls.push(path)
-      return contentOk
-        ? { ok: true, status: 200, blob: async () => ({ size: 3 }) }
-        : { ok: false, status: 500 }
+      return { ok: true, status: 200, blob: async () => ({ size: 3 }) }
     },
     URL: {
       createObjectURL: () => "blob:video-1",
@@ -82,16 +147,21 @@ test("completed video loads content through the authenticated api instead of a b
     setTimeout: () => 1,
     clearTimeout() {},
     cfg: { providers: {} },
+    isImageModel: () => false,
     isVideoModel: () => true,
     imageErrorMessage: () => "error",
   })
-  vm.runInContext(videoSource.slice(videoSource.indexOf("let videoState")), context)
-  vm.runInContext('videoState.provider = "p"; videoState.taskId = "t1"', context)
+  vm.runInContext(videoSource, context)
+  vm.runInContext('imageState.provider = "p"; imageState.taskId = "t1"; imageState.kind = "video"', context)
   await vm.runInContext('showVideoContent("p", "t1", "http://provider/video.mp4")', context)
   assert.deepEqual(calls, ["/api/video-tasks/p/t1/content"])
-  assert.match(element("vg-preview").innerHTML, /src="blob:video-1"/)
+  assert.match(element("ig-preview").innerHTML, /src="blob:video-1"/)
 
-  contentOk = false
+  element("ig-preview").innerHTML = ""
+  context.api = async (path) => {
+    calls.push(path)
+    return { ok: false, status: 500 }
+  }
   await vm.runInContext('showVideoContent("p", "t1", "http://provider/video.mp4")', context)
-  assert.match(element("vg-preview").innerHTML, /src="http:\/\/provider\/video\.mp4"/)
+  assert.match(element("ig-preview").innerHTML, /src="http:\/\/provider\/video\.mp4"/)
 })

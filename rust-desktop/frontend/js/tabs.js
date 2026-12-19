@@ -66,7 +66,7 @@ function showTab(name) {
   if (name === "settings") renderSettings()
   if (name === "integrations") loadImageSkillStatus()
   if (name === "check") { renderCheckPage(); pollCheckRun(); if (checkState.provider) refreshCheckProvider(checkState.provider) }
-  if (name === "images") { renderImageGenerator(); renderVideoGenerator() }
+  if (name === "images") renderImageGenerator()
   if (name === "logs") loadLogs()
   if (name === "usage") loadUsage()
   // The boot call runs before uptime.js is loaded, so the tab draws itself.

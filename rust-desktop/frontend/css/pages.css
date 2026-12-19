@@ -284,9 +284,11 @@
     section[data-tab="logs"] .logbox { flex: 0 0 auto; align-content: start; overflow: auto; }
   }
 
-/* Media tab: images and videos share the form/result layout. */
-.media-tabs { max-width: 420px; }
-.media-panel { display: grid; gap: 12px; }
-.media-panel[hidden] { display: none; }
+/* Media tab: images and videos share one form; the fields follow the model kind. */
+.image-kind-fields { display: grid; gap: 12px; }
+.image-kind-fields[hidden] { display: none; }
+.image-form .setting-option { display: flex; align-items: center; gap: 9px; }
+.image-form .setting-option input[type="checkbox"] { flex: 0 0 auto; width: 16px; min-width: 16px; height: 16px; min-height: 16px; margin: 0; }
+.image-form .row > .setting-option { flex: 0 0 auto; }
 .image-preview video { display: block; width: 100%; max-height: 560px; object-fit: contain; background: #000; }
 .check-countdown { font-variant-numeric: tabular-nums; }

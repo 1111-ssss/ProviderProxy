@@ -1,5 +1,5 @@
 let imageProviderFilter = ""
-const imageState = { provider: null, taskId: null, pollTimer: null, referenceImage: "" }
+const imageState = { provider: null, taskId: null, pollTimer: null, referenceImage: "", objectUrl: null, kind: null, viewKind: false }
 
 function imageModelIds(provider) {
   // Connections is the single source of truth; cached catalog entries are not selected models.
@@ -10,8 +10,42 @@ function imageProviders() {
   return Object.keys(cfg.providers).filter((name) => imageModelIds(name).length)
 }
 
+function mediaModelIds(provider) {
+  return [...new Set(cfg.providers[provider]?.models ?? [])].filter((id) => isImageModel(provider, id) || isVideoModel(provider, id)).sort()
+}
+
+function mediaProviders() {
+  return Object.keys(cfg.providers).filter((name) => mediaModelIds(name).length)
+}
+
+function renderMediaEmpty(video) {
+  $("ig-task-status").textContent = "задача ещё не запущена"
+  $("ig-preview").closest(".image-result").classList.toggle("is-error", false)
+  $("ig-preview").innerHTML = `<div class="image-empty">${esc(video ? "Здесь появится готовое видео." : "Здесь появится готовое изображение.")}</div>`
+}
+
+function renderMediaKind() {
+  const provider = imageState.provider
+  const model = $("ig-model")?.value ?? ""
+  const video = Boolean(provider && model && isVideoModel(provider, model))
+  const imageFields = $("ig-image-fields")
+  const videoFields = $("ig-video-fields")
+  if (imageFields) imageFields.hidden = video
+  if (videoFields) videoFields.hidden = !video
+  $("ig-prompt").placeholder = video
+    ? "Например: волна накатывает на рассвете, медленный проезд камеры"
+    : "Например: футуристический киберпанк-город ночью, кинематографичный свет"
+  if (imageState.viewKind !== video) {
+    imageState.viewKind = video
+    clearImagePolling()
+    clearVideoObjectUrl()
+    imageState.taskId = null
+    renderMediaEmpty(video)
+  }
+}
+
 function renderImageGenerator() {
-  const allNames = imageProviders()
+  const allNames = mediaProviders()
   const query = imageProviderFilter.trim().toLowerCase()
   const shownNames = query ? allNames.filter((name) => name.toLowerCase().includes(query)) : allNames
   const settings = imageSettings()
@@ -20,9 +54,9 @@ function renderImageGenerator() {
     ? shownNames
         .map((name) => `<button type="button" class="provider-option ${name === imageState.provider ? "active" : ""}" data-provider="${esc(name)}" role="option" aria-selected="${name === imageState.provider}"><strong>${esc(name)}</strong></button>`)
         .join("")
-    : emptyStateHtml(allNames.length ? "ничего не найдено" : "моделей изображений пока нет — обнови список на вкладке «Подключения» и отметь image-модель")
+    : emptyStateHtml(allNames.length ? "ничего не найдено" : "моделей изображений и видео пока нет — обнови список на вкладке «Подключения» и отметь модели")
   $("ig-provider-current").innerHTML = imageState.provider ? `<strong>${esc(imageState.provider)}</strong>` : "<strong>-</strong>"
-  const ids = imageState.provider ? imageModelIds(imageState.provider) : []
+  const ids = imageState.provider ? mediaModelIds(imageState.provider) : []
   const selectedModel = $("ig-model").value
   $("ig-model").innerHTML = ids.length ? ids.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("") : `<option value="">нет доступных моделей</option>`
   const preferredModel = ids.includes(selectedModel) ? selectedModel : ids.includes(settings.defaultModel) ? settings.defaultModel : ids[0]
@@ -35,9 +69,7 @@ function renderImageGenerator() {
       renderImageGenerator()
     }
   })
-  // The media tab refreshes images and videos together; the test slices load
-  // this function without the video half.
-  if (typeof renderVideoGenerator === "function") renderVideoGenerator()
+  renderMediaKind()
 }
 
 function renderImageSettings() {
@@ -80,7 +112,13 @@ function imageErrorMessage(payload, response) {
   return `${message}${endpoint}${size}${suggestions}`
 }
 
+function clearVideoObjectUrl() {
+  if (imageState.objectUrl) URL.revokeObjectURL(imageState.objectUrl)
+  imageState.objectUrl = null
+}
+
 function renderImageResult(message = "задача ещё не запущена", value = null) {
+  clearVideoObjectUrl()
   $("ig-task-status").textContent = message
   $("ig-preview").closest(".image-result").classList.toggle("is-error", /^ошибка/i.test(message))
   if (!value) {
@@ -97,7 +135,7 @@ function clearImagePolling() {
 }
 
 async function pollImageTask(provider, taskId) {
-  if (imageState.provider !== provider || imageState.taskId !== taskId) return
+  if (imageState.provider !== provider || imageState.taskId !== taskId || imageState.kind !== "image") return
   try {
     const response = await api(`/api/image-tasks/${encodeURIComponent(provider)}/${encodeURIComponent(taskId)}`)
     const payload = await response.json().catch(() => ({}))
@@ -148,15 +186,11 @@ $("ig-image-file").onchange = () => {
   }
   reader.readAsDataURL(file)
 }
-$("ig-form").onsubmit = async (event) => {
-  event.preventDefault()
-  const provider = imageState.provider
-  const model = $("ig-model").value
-  const prompt = $("ig-prompt").value.trim()
-  if (!provider || !model) return flash(false, "сначала выбери провайдера и image-модель")
-  if (!prompt) return flash(false, "впиши промпт")
+
+async function submitImageTask(provider, model, prompt) {
   clearImagePolling()
   imageState.taskId = null
+  imageState.kind = "image"
   renderImageResult(`отправляю в ${imageModelEndpoint(provider, model)}…`)
   const referenceImage = $("ig-image").value.trim() || imageState.referenceImage
   const body = { provider, model, prompt, ratio: $("ig-ratio").value, size: $("ig-size").value.trim(), image: referenceImage }
@@ -177,62 +211,19 @@ $("ig-form").onsubmit = async (event) => {
     flash(false, `Генерация изображения: ${error.message}`)
   }
 }
-$("ig-clear").onclick = () => {
-  clearImagePolling()
-  imageState.taskId = null
-  imageState.referenceImage = ""
-  $("ig-image-file").value = ""
-  $("ig-image-file-name").textContent = ""
-  renderImageResult()
-}
-
-
-let videoState = { provider: null, taskId: null, pollTimer: null, objectUrl: null }
-
-function videoModelIds(provider) {
-  return [...new Set(cfg.providers[provider]?.models ?? [])].filter((id) => isVideoModel(provider, id)).sort()
-}
-function videoProviders() {
-  return Object.keys(cfg.providers).filter((name) => videoModelIds(name).length)
-}
-
-function renderVideoGenerator() {
-  const providers = videoProviders()
-  if (!providers.includes(videoState.provider)) videoState.provider = providers[0] ?? null
-  $("vg-provider").innerHTML = providers.length
-    ? providers.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")
-    : `<option value="">нет видео-провайдеров</option>`
-  if (videoState.provider) $("vg-provider").value = videoState.provider
-  const ids = videoState.provider ? videoModelIds(videoState.provider) : []
-  const current = $("vg-model").value
-  $("vg-model").innerHTML = ids.length
-    ? ids.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("")
-    : `<option value="">нет видео-моделей</option>`
-  if (ids.includes(current)) $("vg-model").value = current
-  $("vg-model").disabled = !ids.length
-  $("vg-generate").disabled = !providers.length
-}
 
 function videoErrorMessage(payload, response) {
   return imageErrorMessage(payload, response)
 }
-function clearVideoObjectUrl() {
-  if (videoState.objectUrl) URL.revokeObjectURL(videoState.objectUrl)
-  videoState.objectUrl = null
-}
 function renderVideoResult(message = "задача ещё не запущена", url = null) {
-  $("vg-task-status").textContent = message
-  $("vg-preview").closest(".image-result").classList.toggle("is-error", /^ошибка/i.test(message))
+  $("ig-task-status").textContent = message
+  $("ig-preview").closest(".image-result").classList.toggle("is-error", /^ошибка/i.test(message))
   if (!url) {
     clearVideoObjectUrl()
-    $("vg-preview").innerHTML = `<div class="image-empty">${esc(message === "задача ещё не запущена" ? "Здесь появится готовое видео." : "Результат ещё не готов.")}</div>`
+    $("ig-preview").innerHTML = `<div class="image-empty">${esc(message === "задача ещё не запущена" ? "Здесь появится готовое видео." : "Результат ещё не готов.")}</div>`
     return
   }
-  $("vg-preview").innerHTML = `<video src="${esc(url)}" controls playsinline></video><a href="${esc(url)}" target="_blank" rel="noreferrer">Открыть результат отдельно</a>`
-}
-function clearVideoPolling() {
-  if (videoState.pollTimer) clearTimeout(videoState.pollTimer)
-  videoState.pollTimer = null
+  $("ig-preview").innerHTML = `<video src="${esc(url)}" controls playsinline></video><a href="${esc(url)}" target="_blank" rel="noreferrer">Открыть результат отдельно</a>`
 }
 // The content endpoint needs the proxy token, which a plain <video src> cannot
 // send, so fetch it through api() and hand the element a local blob URL.
@@ -241,18 +232,18 @@ async function showVideoContent(provider, taskId, fallbackUrl) {
     const response = await api(`/api/video-tasks/${encodeURIComponent(provider)}/${encodeURIComponent(taskId)}/content`)
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const blob = await response.blob()
-    if (videoState.provider !== provider || videoState.taskId !== taskId) return
+    if (imageState.provider !== provider || imageState.taskId !== taskId || imageState.kind !== "video") return
     clearVideoObjectUrl()
-    videoState.objectUrl = URL.createObjectURL(blob)
-    renderVideoResult("готово", videoState.objectUrl)
+    imageState.objectUrl = URL.createObjectURL(blob)
+    renderVideoResult("готово", imageState.objectUrl)
   } catch (error) {
-    if (videoState.provider !== provider || videoState.taskId !== taskId) return
+    if (imageState.provider !== provider || imageState.taskId !== taskId || imageState.kind !== "video") return
     if (fallbackUrl) return renderVideoResult("готово", fallbackUrl)
     throw error
   }
 }
 async function pollVideoTask(provider, taskId) {
-  if (videoState.provider !== provider || videoState.taskId !== taskId) return
+  if (imageState.provider !== provider || imageState.taskId !== taskId || imageState.kind !== "video") return
   try {
     const response = await api(`/api/video-tasks/${encodeURIComponent(provider)}/${encodeURIComponent(taskId)}`)
     const payload = await response.json().catch(() => ({}))
@@ -260,54 +251,31 @@ async function pollVideoTask(provider, taskId) {
     const status = String(payload.status ?? "").toLowerCase()
     const progress = Number.isFinite(Number(payload.progress)) ? Number(payload.progress) : null
     if (status === "completed") {
-      clearVideoPolling()
+      clearImagePolling()
       await showVideoContent(provider, taskId, payload.url || null)
       return
     }
     if (status === "failed" || status === "error" || status === "cancelled") {
-      clearVideoPolling()
+      clearImagePolling()
       renderVideoResult(`ошибка: ${imageErrorMessage(payload, payload.error?.message ?? payload.error ?? "задача завершилась неуспешно")}`)
       return
     }
     const statusText = status === "queued" ? "в очереди" : status === "in_progress" ? "генерируется" : status || "обрабатывается"
     renderVideoResult(`${statusText}${progress != null ? ` · ${progress}%` : ""} · следующая проверка через 4 с`)
-    videoState.pollTimer = setTimeout(() => pollVideoTask(provider, taskId), 4000)
+    imageState.pollTimer = setTimeout(() => pollVideoTask(provider, taskId), 4000)
   } catch (error) {
-    clearVideoPolling()
+    clearImagePolling()
     renderVideoResult(`ошибка проверки: ${error.message}`)
     flash(false, `Генерация видео: ${error.message}`)
   }
 }
 
-document.querySelectorAll("[data-media-tab]").forEach((button) => {
-  button.onclick = () => {
-    const kind = button.dataset.mediaTab
-    document.querySelectorAll("[data-media-tab]").forEach((other) => {
-      const active = other === button
-      other.classList.toggle("active", active)
-      other.setAttribute("aria-selected", String(active))
-    })
-    document.querySelectorAll("[data-media-panel]").forEach((panel) => {
-      panel.hidden = panel.dataset.mediaPanel !== kind
-    })
-  }
-})
-$("vg-provider").onchange = (event) => {
-  videoState.provider = event.target.value
-  $("vg-model").value = ""
-  renderVideoGenerator()
-}
-$("vg-form").onsubmit = async (event) => {
-  event.preventDefault()
-  const provider = $("vg-provider").value
-  const model = $("vg-model").value
-  const prompt = $("vg-prompt").value.trim()
-  if (!provider || !model) return flash(false, "сначала выбери провайдера и видео-модель")
-  if (!prompt) return flash(false, "впиши промпт")
-  clearVideoPolling()
+async function submitVideoTask(provider, model, prompt) {
+  clearImagePolling()
   clearVideoObjectUrl()
-  videoState.taskId = null
-  renderVideoResult(`отправляю в videos…`)
+  imageState.taskId = null
+  imageState.kind = "video"
+  renderVideoResult("отправляю в videos…")
   const body = {
     provider, model, prompt,
     seconds: Number($("vg-seconds").value) || 4,
@@ -322,16 +290,33 @@ $("vg-form").onsubmit = async (event) => {
     if (!response.ok) throw new Error(videoErrorMessage(payload, response))
     const taskId = payload.id ?? payload.task_id ?? payload.taskId ?? payload.data?.id
     if (!taskId) throw new Error("провайдер не вернул id задачи")
-    videoState.taskId = String(taskId)
-    renderVideoResult(`задача ${videoState.taskId} создана · ожидаю результат`)
-    videoState.pollTimer = setTimeout(() => pollVideoTask(provider, videoState.taskId), 3000)
+    imageState.taskId = String(taskId)
+    renderVideoResult(`задача ${imageState.taskId} создана · ожидаю результат`)
+    imageState.pollTimer = setTimeout(() => pollVideoTask(provider, imageState.taskId), 3000)
   } catch (error) {
     renderVideoResult(`ошибка создания: ${error.message}`)
     flash(false, `Генерация видео: ${error.message}`)
   }
 }
-$("vg-clear").onclick = () => {
-  clearVideoPolling()
-  videoState.taskId = null
-  renderVideoResult()
+
+$("ig-model").onchange = renderMediaKind
+$("ig-form").onsubmit = async (event) => {
+  event.preventDefault()
+  const provider = imageState.provider
+  const model = $("ig-model").value
+  const prompt = $("ig-prompt").value.trim()
+  if (!provider || !model) return flash(false, "сначала выбери провайдера и модель")
+  if (!prompt) return flash(false, "впиши промпт")
+  if (isVideoModel(provider, model)) return submitVideoTask(provider, model, prompt)
+  return submitImageTask(provider, model, prompt)
+}
+$("ig-clear").onclick = () => {
+  clearImagePolling()
+  clearVideoObjectUrl()
+  imageState.taskId = null
+  imageState.referenceImage = ""
+  $("ig-image-file").value = ""
+  $("ig-image-file-name").textContent = ""
+  if (isVideoModel(imageState.provider, $("ig-model").value)) renderVideoResult()
+  else renderImageResult()
 }
