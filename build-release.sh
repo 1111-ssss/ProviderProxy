@@ -13,7 +13,7 @@ fi
 usage() {
   cat <<'EOF'
 Собирает неподписанные release-бинарники Provider Proxy для Linux и Windows,
-упаковывает их в ZIP и кладёт в системную папку «Загрузки».
+упаковывает их в ZIP и кладёт в rust-desktop/target/release.
 
 Использование:
   ./build-release.sh
@@ -60,20 +60,13 @@ if [ -z "$VERSION" ]; then
   exit 1
 fi
 
-if [ -n "${PP_RELEASE_OUTPUT_DIR:-}" ]; then
-  DOWNLOADS=$PP_RELEASE_OUTPUT_DIR
-elif command -v xdg-user-dir >/dev/null 2>&1; then
-  DOWNLOADS=$(xdg-user-dir DOWNLOAD)
-else
-  DOWNLOADS="${HOME}/Downloads"
-fi
-[ -n "$DOWNLOADS" ] || DOWNLOADS="${HOME}/Downloads"
-mkdir -p "$DOWNLOADS"
+OUTPUT_DIR="${PP_RELEASE_OUTPUT_DIR:-$RUST_DIR/target/release}"
+mkdir -p "$OUTPUT_DIR"
 
 LINUX_BINARY="$RUST_DIR/target/release/provider-proxy-desktop"
 WINDOWS_BINARY="$RUST_DIR/target/$WINDOWS_TARGET/release/provider-proxy-desktop.exe"
-LINUX_ZIP="$DOWNLOADS/Provider-Proxy-v${VERSION}-linux-x64.zip"
-WINDOWS_ZIP="$DOWNLOADS/Provider-Proxy-v${VERSION}-windows-x64.zip"
+LINUX_ZIP="$OUTPUT_DIR/Provider-Proxy-v${VERSION}-linux-x64.zip"
+WINDOWS_ZIP="$OUTPUT_DIR/Provider-Proxy-v${VERSION}-windows-x64.zip"
 NODE_VERSION="v22.23.4"
 
 ICON="$RUST_DIR/icons/icon.ico"

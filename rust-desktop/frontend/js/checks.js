@@ -38,7 +38,8 @@ function renderCheckPage() {
       refreshCheckProvider(button.dataset.provider)
     }
   })
-  $("check-provider-filter").value = checkState.providerFilter
+  if ($("check-provider-filter").value !== checkState.providerFilter) $("check-provider-filter").value = checkState.providerFilter
+  if ($("check-model-filter").value !== checkState.modelFilter) $("check-model-filter").value = checkState.modelFilter
   $("check-provider-current").innerHTML = checkState.provider ? `<strong>${esc(checkState.provider)}</strong>` : ""
   const ids = checkState.provider ? checkModelIds(checkState.provider) : []
   const filter = checkState.modelFilter.trim().toLowerCase()
@@ -46,7 +47,8 @@ function renderCheckPage() {
   $("check-model-list").innerHTML = models.map((model) => {
     const selected = checkState.selected.has(checkKey(checkState.provider, model))
     const connected = checkConnected(checkState.provider, model)
-    return `<label class="check-model-row"><input type="checkbox" data-check-model="${esc(model)}"${selected ? " checked" : ""}${checkState.starting ? " disabled" : ""}><span><code>${esc(model)}</code>${connected ? '<small>подключена</small>' : ""}</span></label>`
+    const badges = `${contextBadge(checkState.provider, model)}${connected ? "<small>подключена</small>" : ""}`
+    return `<label class="check-model-row"><input type="checkbox" data-check-model="${esc(model)}"${selected ? " checked" : ""}${checkState.starting ? " disabled" : ""}><span><code>${esc(model)}</code>${badges ? `<span class="check-model-badges">${badges}</span>` : ""}</span></label>`
   }).join("") || emptyStateHtml(ids.length ? "ничего не найдено" : "у провайдера нет сохранённых чат-моделей")
   $("check-model-list").querySelectorAll("[data-check-model]").forEach((input) => {
     input.onchange = () => {
@@ -195,7 +197,7 @@ function renderCheckRun(run = checkState.run) {
       ? `<div class="check-result-bar" role="progressbar" aria-label="Принятые ответы ${checkAttr(item.provider)} / ${checkAttr(item.model)}" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${filled}">${[0, 1, 2].map((step) => `<span${step < filled ? ' class="is-filled"' : ""}></span>`).join("")}</div>`
       : ""
     const note = detail ? `<p class="check-card-note check-card-detail" data-tip="${checkAttr(detail)}">${esc(detail)}</p>` : ""
-    return `<article class="check-card ${rowClass}"><div class="check-card-head"><strong data-tip="${checkAttr(`${item.provider} / ${item.model}`)}">${esc(item.provider)} / ${esc(item.model)}</strong><span class="check-card-state">${esc(verdict.text)}</span>${cancel}</div>${body}${bar}${note}</article>`
+    return `<article class="check-card ${rowClass}"><div class="check-card-head"><strong data-tip="${checkAttr(`${item.provider} / ${item.model}`)}">${esc(item.provider)} / ${esc(item.model)}</strong>${contextBadge(item.provider, item.model)}<span class="check-card-state">${esc(verdict.text)}</span>${cancel}</div>${body}${bar}${note}</article>`
   }).join("")
   $("check-results").querySelectorAll("[data-check-cancel-provider]").forEach((button) => {
     button.onclick = () => cancelCheckItem(button.dataset.checkCancelProvider, button.dataset.checkCancelModel)
@@ -239,9 +241,9 @@ async function pollCheckRun() {
   }
 }
 $("check-provider-filter").oninput = (event) => { checkState.providerFilter = event.target.value; renderCheckPage() }
-$("check-provider-filter-clear").onclick = () => { checkState.providerFilter = ""; renderCheckPage(); $("check-provider-filter").focus() }
+$("check-provider-filter-clear").onclick = () => { checkState.providerFilter = ""; $("check-provider-filter").value = ""; renderCheckPage(); $("check-provider-filter").focus() }
 $("check-model-filter").oninput = (event) => { checkState.modelFilter = event.target.value; renderCheckPage() }
-$("check-model-filter-clear").onclick = () => { checkState.modelFilter = ""; renderCheckPage(); $("check-model-filter").focus() }
+$("check-model-filter-clear").onclick = () => { checkState.modelFilter = ""; $("check-model-filter").value = ""; renderCheckPage(); $("check-model-filter").focus() }
 $("check-clear-selection").onclick = () => { checkState.selected.clear(); renderCheckPage() }
 // Results live in the server snapshot. The back button cancels whatever is
 // still running (the selection stays as it was) and drops the snapshot, so

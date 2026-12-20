@@ -29,6 +29,12 @@ function harness({ providers, api = async () => response({ running: false, total
     esc: (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
     isImageModel: (_provider, id) => /image/i.test(id),
     isVideoModel: (_provider, id) => /video/i.test(id),
+    contextBadge: (provider, id) => {
+      const value = Number(providers?.[provider]?.modelInfo?.[id]?.contextLength)
+      if (!Number.isFinite(value) || value <= 0) return ""
+      const label = value >= 1000 ? `${Math.round(value / 1000)}k` : String(value)
+      return `<span class="model-context">ctx ${label}</span>`
+    },
     isAutoAllProvider: (name) => name === "auto",
     fetchProviderModels: async () => ({ ids: [], details: {} }),
     applyProviderCatalog: () => {}, cleanupModelMetadata() {}, saveNow: async () => {},
@@ -74,6 +80,38 @@ test("connected models come first and clear selection updates the count", () => 
   $("check-clear-selection").onclick()
   assert.equal($("check-selection-count").textContent, "Выбрано 0")
   assert.equal($("check-run").disabled, true)
+})
+
+test("search clear buttons empty the inputs and restore both lists", () => {
+  const { sandbox, $ } = harness({ providers: { alpha: { models: ["one", "two"] } } })
+  vm.runInContext("renderCheckPage()", sandbox)
+  $("check-model-filter").oninput({ target: { value: "two" } })
+  assert.equal($("check-model-filter").value, "two")
+  assert.match($("check-model-list").innerHTML, /two/)
+  assert.doesNotMatch($("check-model-list").innerHTML, /one/)
+  $("check-model-filter-clear").onclick()
+  assert.equal($("check-model-filter").value, "")
+  assert.match($("check-model-list").innerHTML, /one/)
+  assert.match($("check-model-list").innerHTML, /two/)
+
+  $("check-provider-filter").oninput({ target: { value: "zzz" } })
+  assert.doesNotMatch($("check-provider-options").innerHTML, /alpha/)
+  $("check-provider-filter-clear").onclick()
+  assert.equal($("check-provider-filter").value, "")
+  assert.match($("check-provider-options").innerHTML, /alpha/)
+})
+
+test("check rows and result cards show the model context when known", () => {
+  const { sandbox, $ } = harness({ providers: { alpha: {
+    models: ["known", "unknown"],
+    modelInfo: { known: { contextLength: 128000 } },
+  } } })
+  vm.runInContext("renderCheckPage()", sandbox)
+  const list = $("check-model-list").innerHTML
+  assert.equal((list.match(/ctx 128k/g) ?? []).length, 1)
+  assert.match(list, /<code>known<\/code><span class="check-model-badges"><span class="model-context">ctx 128k<\/span>/)
+  vm.runInContext('renderCheckRun({ running: false, total: 1, completed: 1, results: [{ provider: "alpha", model: "known", status: "done", result: null }] })', sandbox)
+  assert.match($("check-results").innerHTML, /ctx 128k/)
 })
 
 test("providers without saved models remain selectable and refresh on choice", async () => {

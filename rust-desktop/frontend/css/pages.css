@@ -189,7 +189,8 @@
   .check-model-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-soft); }
   .check-model-row input { flex: 0 0 auto; width: 16px; min-height: 16px; }
   .check-model-row > span { display: flex; align-items: center; justify-content: space-between; flex: 1; min-width: 0; gap: 8px; }
-  .check-model-row code { overflow: hidden; text-overflow: ellipsis; }
+  .check-model-row code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .check-model-badges { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
   .check-model-row small { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
   .image-model-select { display: grid; gap: 6px; }
   .media-advanced { margin: 0; }
