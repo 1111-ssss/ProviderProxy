@@ -1,5 +1,3 @@
-#[cfg(windows)]
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use reqwest::header::{ACCEPT, USER_AGENT};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -446,6 +444,16 @@ fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+// The installer script lists every staged file (~5k entries), so passing it
+// through argv overflows Linux's 128 KiB per-argument limit and Windows' 32 KiB
+// command-line limit. Keep it in a file and pass only the path.
+fn write_installer_script(root: &Path, name: &str, script: &str) -> Result<PathBuf, String> {
+    let path = root.join(name);
+    fs::write(&path, script)
+        .map_err(|error| format!("не удалось сохранить установщик обновления: {error}"))?;
+    Ok(path)
+}
+
 fn schedule_update(update: StagedUpdate) -> Result<(), String> {
     let pid = std::process::id();
     let current = update.current.to_string_lossy();
@@ -478,12 +486,7 @@ fn schedule_update(update: StagedUpdate) -> Result<(), String> {
             start,
             ps_quote(&root),
         );
-        let encoded = BASE64.encode(
-            script
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>(),
-        );
+        let script_path = write_installer_script(&update.root, "apply.ps1", &script)?;
         crate::platform::quiet(Command::new("powershell.exe"))
             .args([
                 "-NoProfile",
@@ -491,9 +494,9 @@ fn schedule_update(update: StagedUpdate) -> Result<(), String> {
                 "Hidden",
                 "-ExecutionPolicy",
                 "Bypass",
-                "-EncodedCommand",
-                &encoded,
+                "-File",
             ])
+            .arg(&script_path)
             .spawn()
             .map_err(|error| format!("не удалось запустить установщик обновления: {error}"))?;
         return Ok(());
@@ -523,8 +526,9 @@ fn schedule_update(update: StagedUpdate) -> Result<(), String> {
             sh_quote(&current),
             start,
         );
+        let script_path = write_installer_script(&update.root, "apply.sh", &script)?;
         Command::new("sh")
-            .args(["-c", &script])
+            .arg(&script_path)
             .spawn()
             .map_err(|error| format!("не удалось запустить установщик обновления: {error}"))?;
         return Ok(());
@@ -622,6 +626,34 @@ mod tests {
         assert!(!staged.root.join("outside").exists());
         assert!(!staged.root.join("unrelated.txt").exists());
         fs::remove_dir_all(staged.root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runs_a_large_installer_script_from_a_file() {
+        let root = std::env::temp_dir().join(format!(
+            "provider-proxy-update-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let marker = root.join("ran");
+        let mut script = String::new();
+        for _ in 0..200 {
+            script.push_str("# ");
+            script.push_str(&"x".repeat(1000));
+            script.push('\n');
+        }
+        script.push_str(&format!(
+            "touch {}\n",
+            sh_quote(marker.to_string_lossy().as_ref())
+        ));
+        assert!(script.len() > 128 * 1024);
+        let script_path = write_installer_script(&root, "apply.sh", &script).unwrap();
+        let status = Command::new("sh").arg(&script_path).status().unwrap();
+        assert!(status.success());
+        assert!(marker.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
