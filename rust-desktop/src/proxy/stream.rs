@@ -200,22 +200,28 @@ impl SseNormalizer {
             let delta = delta
                 .as_object_mut()
                 .ok_or_else(|| "SSE choice delta is not an object".to_string())?;
-            let Some(tool_calls) = delta.get_mut("tool_calls") else {
+            let Some(mut tool_calls) = delta.remove("tool_calls") else {
                 continue;
             };
-            self.tool_choices.insert(choice_index);
-            let tool_calls = tool_calls
-                .as_array_mut()
-                .ok_or_else(|| "SSE delta tool_calls is not an array".to_string())?;
+            // Some gateways send one call as an object instead of a one-element
+            // array. Dropping the whole frame lost the call and any content next
+            // to it, leaving the client with finish_reason=tool_calls and no
+            // call: "tool call delta is missing id or name".
+            if tool_calls.is_object() {
+                tool_calls = Value::Array(vec![tool_calls]);
+            }
+            let Value::Array(tool_calls) = &mut tool_calls else {
+                continue;
+            };
             // A gateway may reuse one index for two calls in the same frame.
             // Only argument fragments are allowed to share a slot: they continue
             // the call that is already open.
             let mut frame_slots: std::collections::HashSet<usize> =
                 std::collections::HashSet::new();
-            for (call_position, call) in tool_calls.iter_mut().enumerate() {
-                let call = call
-                    .as_object_mut()
-                    .ok_or_else(|| "SSE tool call is not an object".to_string())?;
+            tool_calls.retain_mut(|call| {
+                let Some(call) = call.as_object_mut() else {
+                    return false;
+                };
                 let call_id = call.get("id").and_then(Value::as_str).unwrap_or_default();
                 let call_key = format!("{choice_index}:{call_id}");
                 let declared = call.get("index").and_then(Value::as_u64).map(|i| i as usize);
@@ -235,7 +241,7 @@ impl SseNormalizer {
                         .open_tool_index
                         .get(&choice_index)
                         .copied()
-                        .unwrap_or(call_position),
+                        .unwrap_or(0),
                 };
                 if starts_call && !frame_slots.insert(call_index) {
                     call_index = self.next_tool_index(choice_index);
@@ -243,8 +249,27 @@ impl SseNormalizer {
                         call_index += 1;
                     }
                 }
-                self.open_tool_index.insert(choice_index, call_index);
                 let slot = (choice_index, call_index);
+                let has_name = call
+                    .get("function")
+                    .and_then(Value::as_object)
+                    .and_then(|function| function.get("name"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| !name.is_empty())
+                    || call
+                        .get("custom")
+                        .and_then(Value::as_object)
+                        .and_then(|custom| custom.get("name"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| !name.is_empty());
+                // A new call without a name can never be invoked: the client
+                // rejects the whole answer with "tool call delta is missing id
+                // or name". Dropping it turns that into an empty-answer failover;
+                // fragments of an already open call still pass.
+                if !has_name && !self.tool_ids.contains_key(&slot) {
+                    return false;
+                }
+                self.open_tool_index.insert(choice_index, call_index);
                 let response_id = self
                     .last_meta
                     .get("id")
@@ -284,6 +309,11 @@ impl SseNormalizer {
                 {
                     call.insert("type".into(), Value::String("function".into()));
                 }
+                true
+            });
+            if !tool_calls.is_empty() {
+                self.tool_choices.insert(choice_index);
+                delta.insert("tool_calls".into(), Value::Array(std::mem::take(tool_calls)));
             }
         }
         if object.get("usage").is_some_and(Value::is_null) {
@@ -992,6 +1022,69 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(second_args.contains("\"index\":1"), "{second_args}");
+    }
+
+    /// One gateway sends the single tool call as an object, not an array. The
+    /// frame must reach the client instead of being dropped (which left it with
+    /// a tool_calls finish_reason and no call at all).
+    #[test]
+    fn accepts_a_tool_call_sent_as_an_object() {
+        let mut normalizer = SseNormalizer::default();
+        let out = normalizer
+            .normalize_event(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":{\"id\":\"call_a\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}}}]}\n\n",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(out.contains("\"tool_calls\":[{"), "{out}");
+        assert!(out.contains("\"name\":\"read\""), "{out}");
+        assert!(out.contains("\"index\":0"), "{out}");
+    }
+
+    /// A tool call delta with an id but no name can never be invoked; the client
+    /// aborted the whole answer with "tool call delta is missing id or name".
+    /// Drop only that call: argument fragments of an already opened call stay.
+    #[test]
+    fn drops_a_new_tool_call_without_a_name_but_keeps_later_fragments() {
+        let mut normalizer = SseNormalizer::default();
+        let nameless = normalizer
+            .normalize_event(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call_x\",\"index\":0}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(!nameless.contains("\"tool_calls\":"), "{nameless}");
+        assert!(!has_payload(&nameless), "a dropped call is not an answer");
+
+        let named = normalizer
+            .normalize_event(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"id\":\"call_a\",\"index\":0,\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(named.contains("\"name\":\"read\""), "{named}");
+        let args = normalizer
+            .normalize_event(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\" {}\"}}]}}]}\n\n",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(args.contains("\"tool_calls\":["), "{args}");
+    }
+
+    /// A malformed tool_calls value must not take the rest of the frame with it:
+    /// the content in the same delta is still a real answer.
+    #[test]
+    fn keeps_content_when_tool_calls_is_malformed() {
+        let mut normalizer = SseNormalizer::default();
+        let out = normalizer
+            .normalize_event(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ок\",\"tool_calls\":\"bad\"}}]}\n\n",
+            )
+            .unwrap()
+            .unwrap();
+        assert!(out.contains("ок"), "{out}");
+        assert!(!out.contains("tool_calls"), "{out}");
     }
 
     /// Fragments without an id used to reach the client bare, so it fell back to
