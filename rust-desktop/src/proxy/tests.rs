@@ -483,6 +483,85 @@ fn lifetime_totals_outlive_the_seven_day_window() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// The all-days session table reads the lifetime blob, not the seven-day day
+/// snapshots: a session row must survive both the window and a restart, and an
+/// old blob without `sessions` must be seeded from the days still on disk.
+#[test]
+fn lifetime_sessions_outlive_the_seven_day_window_and_seed_old_blobs() {
+    let path = std::env::temp_dir().join(format!(
+        "provider-proxy-lifetime-sessions-test-{}.db",
+        now_ms()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let storage = super::config::open_storage(&path).unwrap();
+    let mut state = test_state_with_config(json!({}));
+    state.storage = std::sync::Arc::new(storage);
+    // Two days of the same session, so the merge has to add the counters up.
+    let old_day = "2026-01-02";
+    let new_day = "2026-01-03";
+    {
+        let mut connection = state.storage.connection.lock().unwrap();
+        for (day, tokens) in [(old_day, 100u64), (new_day, 50u64)] {
+            let snapshot = json!({
+                "sessions": {
+                    "ses_old": {
+                        "requests": 1, "ok": 1, "tokensIn": tokens, "tokensOut": 10,
+                        "firstSeen": 1000, "lastSeen": 2000, "activeMs": 50
+                    }
+                }
+            });
+            connection
+                .execute(
+                    "INSERT INTO usage_days(day, payload) VALUES(?1, ?2)",
+                    rusqlite::params![day, snapshot.to_string()],
+                )
+                .unwrap();
+        }
+        // Blob from before the map existed: no `sessions` key at all.
+        connection
+            .execute(
+                "INSERT INTO settings(key, value) VALUES('lifetimeTokens', ?1)",
+                rusqlite::params![json!({"tokensIn": 150, "tokensOut": 20, "requests": 2}).to_string()],
+            )
+            .unwrap();
+    }
+    let mut seeded = super::metrics::load_lifetime(&state.storage);
+    {
+        let row = seeded.sessions.get("ses_old").expect("old blob is seeded from the days");
+        assert_eq!(row.tokens_in, 150, "both day snapshots are merged");
+        assert_eq!(row.tokens_out, 20);
+        assert_eq!(row.requests, 2);
+        assert_eq!(row.first_seen, 1000, "the earliest start wins");
+        assert_eq!(row.last_seen, 2000, "the latest activity wins");
+        assert_eq!(row.active_ms, 100);
+    }
+    seeded.sessions.insert("ses_fresh".into(), Default::default());
+    *state.lifetime.lock().unwrap() = seeded;
+    super::metrics::persist_lifetime(&state);
+    // A later day snapshot must not be folded in again once the map is stored:
+    // the map is authoritative after the first upgrade.
+    {
+        let connection = state.storage.connection.lock().unwrap();
+        let snapshot = json!({
+            "sessions": { "ses_later": { "requests": 1, "ok": 1, "tokensIn": 9 } }
+        });
+        connection
+            .execute(
+                "INSERT INTO usage_days(day, payload) VALUES(?1, ?2)",
+                rusqlite::params!["2026-01-04", snapshot.to_string()],
+            )
+            .unwrap();
+    }
+    let reloaded = super::metrics::load_lifetime(&state.storage);
+    assert!(reloaded.sessions.contains_key("ses_fresh"), "persisted rows survive a restart");
+    assert!(reloaded.sessions.contains_key("ses_old"), "seeded rows are persisted with the blob");
+    assert!(
+        !reloaded.sessions.contains_key("ses_later"),
+        "an existing map is not re-seeded from the day snapshots"
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
 #[test]
 fn uptime_keeps_a_rolling_day_and_survives_a_restart() {
     let path = std::env::temp_dir().join(format!("provider-proxy-uptime-test-{}.db", now_ms()));
@@ -1035,6 +1114,7 @@ async fn counts_requests_per_harness_session() {
 
     // The stream tallies tokens after the body ends, so give that task a moment.
     let mut session = Value::Null;
+    let mut lifetime = Value::Null;
     for _ in 0..40 {
         let usage: Value = client
             .get(format!("http://127.0.0.1:{}/api/usage", server.port))
@@ -1045,8 +1125,10 @@ async fn counts_requests_per_harness_session() {
             .await
             .unwrap();
         let row = &usage["days"][0]["sessions"]["ses_test_1"];
-        if row["tokensIn"].as_u64() == Some(5) {
+        let life = &usage["lifetimeTokens"]["sessions"]["ses_test_1"];
+        if row["tokensIn"].as_u64() == Some(5) && life["tokensIn"].as_u64() == Some(5) {
             session = row.clone();
+            lifetime = life.clone();
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1056,8 +1138,18 @@ async fn counts_requests_per_harness_session() {
     assert_eq!(session["errors"], 0, "no error for this session: {session}");
     assert_eq!(session["tokensIn"], 5, "tokens are counted per session: {session}");
     assert_eq!(session["tokensOut"], 3, "tokens are counted per session: {session}");
+    assert_eq!(lifetime["requests"], 1, "same session row in the lifetime map: {lifetime}");
+    assert_eq!(lifetime["ok"], 1, "outcome mirrored to the lifetime map: {lifetime}");
+    assert_eq!(lifetime["tokensIn"], 5, "tokens mirrored to the lifetime map: {lifetime}");
+    assert_eq!(lifetime["tokensOut"], 3, "tokens mirrored to the lifetime map: {lifetime}");
 
+    // The "all days" view is backed by the lifetime blob, so a day snapshot
+    // pruned after seven days must not take the session row with it.
     let database = database_path(&path);
+    {
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        connection.execute("DELETE FROM usage_days", []).unwrap();
+    }
     let _ = fs::remove_file(&path);
     let _ = fs::remove_file(database);
     let _ = fs::remove_file(&opencode);

@@ -213,6 +213,9 @@ pub(crate) struct LifetimeTokens {
     pub(crate) models: HashMap<String, u64>,
     #[serde(rename = "imagesGenerated")]
     pub(crate) images_generated: u64,
+    /// Per-session totals that outlive the seven-day day-snapshot window, so
+    /// "Сессии за все дни" really covers all days rather than the last seven.
+    pub(crate) sessions: HashMap<String, SessionUsage>,
 }
 
 #[derive(Clone)]

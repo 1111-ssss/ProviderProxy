@@ -72,6 +72,7 @@ fn session_titles(state: &AppState) -> std::collections::HashMap<String, String>
     for day in state.usage_history.lock().unwrap().values() {
         keys.extend(day.sessions.keys().cloned());
     }
+    keys.extend(state.lifetime.lock().unwrap().sessions.keys().cloned());
     keys.sort_unstable();
     keys.dedup();
     super::super::session_titles::titles_for(&keys)

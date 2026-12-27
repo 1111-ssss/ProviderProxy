@@ -512,6 +512,47 @@ test("the all-days session search does not reuse the main session query", () => 
   assert.deepEqual(rows.map((row) => row.id), ["a"], "the dialog uses its own query")
 })
 
+test("the all-days dialog lists lifetime sessions, not only the seven stored days", () => {
+  const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
+  const source = providers.slice(providers.indexOf("function allSessions"), providers.indexOf('$("u-session-all").onclick'))
+  const nodes = {
+    "all-sessions-table": { innerHTML: "" },
+    "all-sessions-pager": { innerHTML: "", querySelectorAll: () => [] },
+    "all-sessions-count": { textContent: "" },
+  }
+  const sandbox = {
+    usageReport: {
+      days: [{ sessions: { ses_week: { requests: 1, ok: 1, tokensIn: 10, tokensOut: 2 } } }],
+      lifetimeTokens: { sessions: { ses_old: { requests: 7, ok: 7, tokensIn: 9000, tokensOut: 1000, lastSeen: 100 } } },
+      sessionTitles: {},
+    },
+    allSessionQuery: "",
+    allSessionPage: 0,
+    SESSION_PAGE_SIZE: 20,
+    usageSessionRows: (obj) => Object.entries(obj).map(([id, stat]) => ({ id, stat, title: id })),
+    sessionTableHtml: (list) => list.map((row) => row.id).join(","),
+    $: (id) => nodes[id],
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(source, sandbox)
+  vm.runInContext("renderAllSessions()", sandbox)
+  assert.equal(nodes["all-sessions-table"].innerHTML, "ses_old", "a chat older than the window is listed, and days are not added on top")
+
+  // A backend without the lifetime map still merges the day snapshots.
+  sandbox.usageReport = {
+    days: [
+      { sessions: { ses_a: { requests: 1, ok: 1, tokensIn: 10 } } },
+      { sessions: { ses_a: { requests: 2, ok: 2, tokensIn: 5 } } },
+    ],
+    sessionTitles: {},
+  }
+  vm.runInContext("renderAllSessions()", sandbox)
+  assert.equal(nodes["all-sessions-table"].innerHTML, "ses_a")
+  const merged = JSON.parse(vm.runInContext("JSON.stringify(allSessions(usageReport.days))", sandbox))
+  assert.equal(merged.ses_a.requests, 3, "fallback still sums a session split across days")
+  assert.equal(merged.ses_a.tokensIn, 15)
+})
+
 test("an empty session list shows the centered not-found illustration", () => {
   const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
   const source = usage.slice(usage.indexOf("const sortArrow"), usage.indexOf('document.addEventListener("click"'))

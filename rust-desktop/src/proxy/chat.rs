@@ -158,13 +158,17 @@ fn record_failure(
         stat.failovers += 1;
     }
     usage.failovers += 1;
-    if let Some(row) = session_stat(&mut usage, session.as_deref()) {
+    let mut lifetime = state.lifetime.lock().unwrap();
+    if let Some((day, life)) = session_stat(&mut usage, &mut lifetime, session.as_deref()) {
         if limited {
-            row.limits += 1;
+            day.limits += 1;
+            life.limits += 1;
         } else {
-            row.errors += 1;
+            day.errors += 1;
+            life.errors += 1;
         }
     }
+    drop(lifetime);
     drop(usage);
     state
         .last_outcome
@@ -280,6 +284,7 @@ fn failure_cooldown(
 /// the body turned out empty, so the attempt is a failure after all.
 fn revert_provisional_ok(state: &AppState, upstream: &Upstream, session: &Option<String>) {
     let mut usage = state.usage.lock().unwrap();
+    let mut lifetime = state.lifetime.lock().unwrap();
     usage.ok = usage.ok.saturating_sub(1);
     let hour = hour_stat(&mut usage);
     hour.ok = hour.ok.saturating_sub(1);
@@ -287,9 +292,11 @@ fn revert_provisional_ok(state: &AppState, upstream: &Upstream, session: &Option
     provider.ok = provider.ok.saturating_sub(1);
     let model = model_stat(&mut usage, &upstream.name, &upstream.model);
     model.ok = model.ok.saturating_sub(1);
-    if let Some(row) = session_stat(&mut usage, session.as_deref()) {
-        row.ok = row.ok.saturating_sub(1);
+    if let Some((day, life)) = session_stat(&mut usage, &mut lifetime, session.as_deref()) {
+        day.ok = day.ok.saturating_sub(1);
+        life.ok = life.ok.saturating_sub(1);
     }
+    drop(lifetime);
     drop(usage);
     revert_model_uptime(state, &upstream.name, &upstream.model);
 }
@@ -300,6 +307,7 @@ fn revert_provisional_ok(state: &AppState, upstream: &Upstream, session: &Option
 /// while: that time is real activity, not an idle gap.
 struct SessionTimer {
     usage: Arc<std::sync::Mutex<Usage>>,
+    lifetime: Arc<std::sync::Mutex<super::types::LifetimeTokens>>,
     session: Option<String>,
     started: Instant,
 }
@@ -548,7 +556,14 @@ mod cooldown_tests {
 impl Drop for SessionTimer {
     fn drop(&mut self) {
         if let Ok(mut usage) = self.usage.lock() {
-            session_request_end(&mut usage, self.session.as_deref(), self.started.elapsed());
+            if let Ok(mut lifetime) = self.lifetime.lock() {
+                session_request_end(
+                    &mut usage,
+                    &mut lifetime,
+                    self.session.as_deref(),
+                    self.started.elapsed(),
+                );
+            }
         }
     }
 }
@@ -803,17 +818,22 @@ async fn run_chain(
 ) -> Response {
     {
         let mut usage = state.usage.lock().unwrap();
+        let mut lifetime = state.lifetime.lock().unwrap();
         usage.requests += 1;
         hour_stat(&mut usage).requests += 1;
         let idle_gap = session_idle_gap(&state);
         // Counts the pause since the previous request while the row is fresh.
-        if let Some(row) = session_request_start(&mut usage, session.as_deref(), idle_gap) {
-            row.requests += 1;
+        if let Some((day, life)) =
+            session_request_start(&mut usage, &mut lifetime, session.as_deref(), idle_gap)
+        {
+            day.requests += 1;
+            life.requests += 1;
         }
     }
     // Runs on every return path below; see its docs.
     let _session_timer = SessionTimer {
         usage: state.usage.clone(),
+        lifetime: state.lifetime.clone(),
         session: session.clone(),
         started: Instant::now(),
     };
@@ -1106,6 +1126,7 @@ async fn run_chain(
                 // is passed straight through is a failed attempt, not a success:
                 // counting it as ok made the tables show green for dead keys.
                 let mut usage = state.usage.lock().unwrap();
+                let mut lifetime = state.lifetime.lock().unwrap();
                 let succeeded = status.is_success();
                 if succeeded {
                     usage.ok += 1;
@@ -1119,13 +1140,18 @@ async fn run_chain(
                     let stat = model_stat(&mut usage, &upstream.name, &upstream.model);
                     stat.errors += 1;
                 }
-                if let Some(row) = session_stat(&mut usage, session.as_deref()) {
+                if let Some((day, life)) =
+                    session_stat(&mut usage, &mut lifetime, session.as_deref())
+                {
                     if succeeded {
-                        row.ok += 1;
+                        day.ok += 1;
+                        life.ok += 1;
                     } else {
-                        row.errors += 1;
+                        day.errors += 1;
+                        life.errors += 1;
                     }
                 }
+                drop(lifetime);
                 drop(usage);
                 record_model_uptime(&state, &upstream.name, &upstream.model, succeeded);
             }
@@ -1292,6 +1318,7 @@ async fn run_chain(
         }
     } // end retry loop
     let mut usage = state.usage.lock().unwrap();
+    let mut lifetime = state.lifetime.lock().unwrap();
     usage.failed += 1;
     if !attempted {
         usage.skipped += 1;
@@ -1299,9 +1326,11 @@ async fn run_chain(
     hour_stat(&mut usage).failed += 1;
     // The client got a 502, so the session sees an error even when no upstream
     // was tried. Without this the row would read one request and no outcome.
-    if let Some(row) = session_stat(&mut usage, session.as_deref()) {
-        row.errors += 1;
+    if let Some((day, life)) = session_stat(&mut usage, &mut lifetime, session.as_deref()) {
+        day.errors += 1;
+        life.errors += 1;
     }
+    drop(lifetime);
     drop(usage);
     record_chain_uptime(&state, &exposed, false);
     json_error(

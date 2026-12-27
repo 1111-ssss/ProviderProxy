@@ -834,6 +834,7 @@ pub(super) async fn stream_upstream_response(
             .as_millis()
             .min(u128::from(u64::MAX)) as u64;
         let mut usage = usage_state.lock().unwrap();
+        let mut lifetime = lifetime_state.lock().unwrap();
         usage.stream_ms = usage.stream_ms.saturating_add(stream_ms);
         let mut provider_stat = usage.providers.remove(&provider).unwrap_or_default();
         let (tokens_in, tokens_out) = tally_usage(&tail, &mut usage, &mut provider_stat);
@@ -855,22 +856,28 @@ pub(super) async fn stream_upstream_response(
         row.tokens_in += tokens_in;
         row.tokens_out += tokens_out;
         row.stream_ms = row.stream_ms.saturating_add(stream_ms);
-        if let Some(row) = session_stat(&mut usage, session.as_deref()) {
-            row.tokens_in += tokens_in;
-            row.tokens_out += tokens_out;
+        if let Some((day, life)) = session_stat(&mut usage, &mut lifetime, session.as_deref()) {
+            day.tokens_in += tokens_in;
+            day.tokens_out += tokens_out;
             // The chat handler's timer stops at handoff; the answer itself is
             // genuine activity, so add the time this stream spent delivering it.
-            row.active_ms = row.active_ms.saturating_add(stream_ms);
+            day.active_ms = day.active_ms.saturating_add(stream_ms);
+            life.tokens_in += tokens_in;
+            life.tokens_out += tokens_out;
+            life.active_ms = life.active_ms.saturating_add(stream_ms);
         }
+        drop(lifetime);
         drop(usage);
         // A provider budget counts the tokens its answers consumed: the same
         // input + output pair the statistics tables show.
         record_provider_spend(&state, &provider, tokens_in.saturating_add(tokens_out));
-        let mut lifetime = lifetime_state.lock().unwrap();
-        lifetime.tokens_in += tokens_in;
-        lifetime.tokens_out += tokens_out;
-        lifetime.requests += 1;
-        lifetime.stream_ms = lifetime.stream_ms.saturating_add(stream_ms);
+        {
+            let mut lifetime = lifetime_state.lock().unwrap();
+            lifetime.tokens_in += tokens_in;
+            lifetime.tokens_out += tokens_out;
+            lifetime.requests += 1;
+            lifetime.stream_ms = lifetime.stream_ms.saturating_add(stream_ms);
+        }
     });
     if stream_requested && !is_sse {
         headers.insert(

@@ -238,15 +238,62 @@ pub(crate) fn load_lifetime(storage: &Storage) -> LifetimeTokens {
     let Ok(connection) = storage.connection.lock() else {
         return LifetimeTokens::default();
     };
-    connection
+    let raw = connection
         .query_row(
             "SELECT value FROM settings WHERE key = 'lifetimeTokens'",
             [],
             |row| row.get::<_, String>(0),
         )
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+        .ok();
+    // Blobs written before the per-session map existed have no `sessions`
+    // key. Seed it once from the day snapshots still in SQLite so upgrading
+    // does not empty the all-days dialog; later writes always carry the key.
+    let has_sessions = raw
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .is_some_and(|value| value.get("sessions").is_some());
+    let mut lifetime: LifetimeTokens = raw
+        .as_deref()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default();
+    if !has_sessions {
+        if let Ok(mut statement) = connection.prepare("SELECT payload FROM usage_days") {
+            if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
+                for payload in rows.flatten() {
+                    let Ok(snapshot) = serde_json::from_str::<Usage>(&payload) else {
+                        continue;
+                    };
+                    for (id, stat) in snapshot.sessions {
+                        merge_session(&mut lifetime.sessions, id, stat);
+                    }
+                }
+            }
+        }
+    }
+    lifetime
+}
+
+/// Adds one day's session row to the merged map: counters add up, the span
+/// keeps the earliest start and the latest activity.
+fn merge_session(
+    sessions: &mut HashMap<String, SessionUsage>,
+    id: String,
+    stat: SessionUsage,
+) {
+    let row = sessions.entry(id).or_default();
+    row.requests += stat.requests;
+    row.ok += stat.ok;
+    row.limits += stat.limits;
+    row.errors += stat.errors;
+    row.tokens_in += stat.tokens_in;
+    row.tokens_out += stat.tokens_out;
+    row.active_ms = row.active_ms.saturating_add(stat.active_ms);
+    if stat.first_seen > 0 && (row.first_seen == 0 || stat.first_seen < row.first_seen) {
+        row.first_seen = stat.first_seen;
+    }
+    if stat.last_seen > row.last_seen {
+        row.last_seen = stat.last_seen;
+    }
 }
 
 pub(crate) fn persist_lifetime(state: &AppState) {
@@ -743,21 +790,13 @@ pub(crate) fn session_idle_gap(state: &AppState) -> Duration {
     Duration::from_secs(seconds)
 }
 
-/// Session row for this request, counting the pause since the previous one.
-/// A gap within the idle threshold means the chat was still in use, so it adds
-/// to `active_ms`; a longer gap is a pause and adds nothing.
-pub(crate) fn session_request_start<'a>(
-    usage: &'a mut Usage,
-    session: Option<&str>,
+fn session_start_row<'a>(
+    sessions: &'a mut HashMap<String, SessionUsage>,
+    key: &str,
+    now: u128,
     idle_gap: Duration,
-) -> Option<&'a mut SessionUsage> {
-    let key = session?.trim();
-    if key.is_empty() {
-        return None;
-    }
-    let now = now_ms();
-    let entry = usage
-        .sessions
+) -> &'a mut SessionUsage {
+    let entry = sessions
         .entry(key.to_string())
         .or_insert_with(|| SessionUsage {
             first_seen: now,
@@ -770,45 +809,81 @@ pub(crate) fn session_request_start<'a>(
         }
     }
     entry.last_seen = now;
-    Some(entry)
+    entry
+}
+
+fn session_stat_row<'a>(
+    sessions: &'a mut HashMap<String, SessionUsage>,
+    key: &str,
+    now: u128,
+) -> &'a mut SessionUsage {
+    let entry = sessions.entry(key.to_string()).or_insert_with(|| SessionUsage {
+        first_seen: now,
+        ..SessionUsage::default()
+    });
+    entry.last_seen = now;
+    entry
+}
+
+/// Session row for this request, counting the pause since the previous one.
+/// A gap within the idle threshold means the chat was still in use, so it adds
+/// to `active_ms`; a longer gap is a pause and adds nothing. Both maps get the
+/// same update: `usage` is the day bucket, `lifetime` outlives the seven-day
+/// window so "Сессии за все дни" keeps older chats.
+pub(crate) fn session_request_start<'a>(
+    usage: &'a mut Usage,
+    lifetime: &'a mut LifetimeTokens,
+    session: Option<&str>,
+    idle_gap: Duration,
+) -> Option<(&'a mut SessionUsage, &'a mut SessionUsage)> {
+    let key = session?.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let now = now_ms();
+    let day = session_start_row(&mut usage.sessions, key, now, idle_gap);
+    let life = session_start_row(&mut lifetime.sessions, key, now, idle_gap);
+    Some((day, life))
 }
 
 /// Adds the time this request stayed with the proxy, so a long retry loop is
 /// counted even though it exceeds the idle gap. Called once per request.
 pub(crate) fn session_request_end(
     usage: &mut Usage,
+    lifetime: &mut LifetimeTokens,
     session: Option<&str>,
     elapsed: Duration,
 ) {
     let Some(key) = session.map(str::trim).filter(|key| !key.is_empty()) else {
         return;
     };
-    if let Some(entry) = usage.sessions.get_mut(key) {
-        entry.active_ms = entry
-            .active_ms
-            .saturating_add(elapsed.as_millis().min(u128::from(u64::MAX)) as u64);
-        entry.last_seen = now_ms();
+    let now = now_ms();
+    let ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
+    for sessions in [&mut usage.sessions, &mut lifetime.sessions] {
+        if let Some(entry) = sessions.get_mut(key) {
+            entry.active_ms = entry.active_ms.saturating_add(ms);
+            entry.last_seen = now;
+        }
     }
 }
 
-/// The session row for the id the client sent. An empty id (a client that does
-/// not send `x-opencode-session-id`) is ignored rather than lumped into one
-/// fake session.
+/// The session row for the id the client sent, in the day bucket and in the
+/// lifetime map at once. An empty id (a client that does not send
+/// `x-opencode-session-id`) is ignored rather than lumped into one fake
+/// session.
 pub(crate) fn session_stat<'a>(
     usage: &'a mut Usage,
+    lifetime: &'a mut LifetimeTokens,
     session: Option<&str>,
-) -> Option<&'a mut SessionUsage> {
+) -> Option<(&'a mut SessionUsage, &'a mut SessionUsage)> {
     let key = session?.trim();
     if key.is_empty() {
         return None;
     }
     let now = now_ms();
-    let entry = usage.sessions.entry(key.to_string()).or_insert_with(|| SessionUsage {
-        first_seen: now,
-        ..SessionUsage::default()
-    });
-    entry.last_seen = now;
-    Some(entry)
+    let day = session_stat_row(&mut usage.sessions, key, now);
+    let life = session_stat_row(&mut lifetime.sessions, key, now);
+    Some((day, life))
 }
 
 pub(crate) fn provider_stat<'a>(usage: &'a mut Usage, name: &str) -> &'a mut ProviderUsage {

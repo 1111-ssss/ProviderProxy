@@ -1671,6 +1671,7 @@ $("u-session-search-clear").onclick = () => {
 
 // Every session across the stored days, merged by id: the per-day view only
 // sees one bucket, so a session that ran yesterday and today looked missing.
+// Used as the fallback when the lifetime map is empty (fresh install).
 function allSessions(days) {
   const merged = {}
   for (const day of days ?? []) {
@@ -1696,7 +1697,11 @@ let allSessionQuery = ""
 let allSessionPage = 0
 function renderAllSessions() {
   const days = Array.isArray(usageReport?.days) ? usageReport.days : []
-  const rows = usageSessionRows(allSessions(days), usageReport?.sessionTitles, allSessionQuery)
+  // The lifetime map outlives the seven-day day snapshots, so the dialog
+  // really covers all days. Fall back to the merged days when it is empty.
+  const lifetime = usageReport?.lifetimeTokens?.sessions
+  const source = lifetime && Object.keys(lifetime).length ? lifetime : allSessions(days)
+  const rows = usageSessionRows(source, usageReport?.sessionTitles, allSessionQuery)
   const pages = Math.max(1, Math.ceil(rows.length / SESSION_PAGE_SIZE))
   if (allSessionPage >= pages) allSessionPage = pages - 1
   const slice = rows.slice(allSessionPage * SESSION_PAGE_SIZE, (allSessionPage + 1) * SESSION_PAGE_SIZE)
