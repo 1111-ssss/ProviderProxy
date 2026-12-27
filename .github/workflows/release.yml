@@ -64,8 +64,13 @@ jobs:
             libwebkit2gtk-4.1-dev libappindicator3-dev \
             librsvg2-dev patchelf libfuse2 file
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          # Rust 1.101.0 miscompiles the x86_64-pc-windows-gnu runtime startup
+          # (TLS access violation before main), producing an exe that crashes
+          # immediately. Keep the last known-good toolchain until that is fixed.
+          toolchain: 1.100.1
 
       - name: Build unsigned Linux and Windows ZIPs
         run: |
