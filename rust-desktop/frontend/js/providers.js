@@ -126,7 +126,7 @@ function renderModels() {
               .map(
                 (u, i) => `
                 <div class="step">
-                  <span class="n">${i + 1}.</span><span class="opencode-model chain-model"><strong>${esc(u.model ?? "")}</strong>${u.provider ? `<span class="chain-provider-name">${esc(u.provider)}</span>` : ""}${u.provider && typeof providerFolderBadgesFor === "function" ? providerFolderBadgesFor(u.provider) : ""}${u.provider && !cfg.providers[u.provider] ? `<span class="muted">(провайдер удалён)</span>` : ""}</span>
+                  <span class="n">${i + 1}.</span><span class="opencode-model chain-model"><strong>${esc(u.model ?? "")}</strong>${u.provider ? `<span class="chain-provider-name">${esc(u.provider)}</span>` : ""}${u.provider && !cfg.providers[u.provider] ? `<span class="muted">(провайдер удалён)</span>` : ""}</span>
         </div>`,
               )
               .join("")

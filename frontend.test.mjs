@@ -997,6 +997,32 @@ test("provider buttons show the selected model count only when asked", () => {
   assert.match(badged, /alpha<\/strong><span class="provider-folders">\[alpha\]<\/span>/, "folder chips sit inside the provider button")
 })
 
+test("folder badges keep provider pickers, chain steps and the chain editor at a uniform height", () => {
+  const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
+  const chainDialog = readFileSync(new URL("js/dialogs-chain.js", FRONTEND), "utf8")
+  const components = readFileSync(new URL("css/components.css", FRONTEND), "utf8")
+
+  // The chains tab: the step chip stays single-line; badges live in the
+  // editor, not inside the chip, so long model ids cannot wrap and make
+  // neighbouring steps different heights.
+  const step = providers.slice(providers.indexOf('<div class="step">'), providers.indexOf("</div>", providers.indexOf('<div class="step">')))
+  assert.match(step, /class="opencode-model chain-model"/)
+  assert.match(step, /class="chain-provider-name"/)
+  assert.doesNotMatch(step, /providerFolderBadgesFor/, "chain steps show the provider name, not folder chips")
+  assert.match(components, /\.chain \.step \.opencode-model \{[^}]*flex-wrap: nowrap/, "the step chip never wraps")
+
+  // The chain editor: provider and its folder chips share one meta line under
+  // the model id instead of stacking into three separate grid rows.
+  const row = chainDialog.slice(chainDialog.indexOf('<div class="chain-row"'), chainDialog.indexOf('<div class="row-controls">', chainDialog.indexOf('<div class="chain-row"')))
+  assert.match(row, /<span class="chain-model-meta"><span class="muted">[\s\S]*providerFolderBadgesFor/)
+  assert.match(components, /\.chain-row \.chain-model-meta \{[^}]*display: flex/, "provider and chips share one line")
+
+  // Picker buttons: folder chips sit under the name, so rows are as tall as
+  // their content; the grid track must not lock them to the 38px button height
+  // (that clipped chips when the pane was short).
+  assert.match(components, /\.provider-options \{[^}]*grid-auto-rows: max-content/, "picker tracks grow with their multi-line buttons")
+})
+
 test("picking a provider keeps the typed model search", () => {
   const connections = readFileSync(new URL("js/connections.js", FRONTEND), "utf8")
   const source = connections.slice(connections.indexOf("function renderProviderModels"), connections.indexOf('// "Выбирать все автоматически"'))

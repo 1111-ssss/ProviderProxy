@@ -33,7 +33,7 @@ function renderModelDialog() {
         <div class="chain-row" draggable="true" data-chain-index="${i}">
           <span class="drag-handle" data-tip="Перетащить модель"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.5"></circle><circle cx="15" cy="6" r="1.5"></circle><circle cx="9" cy="12" r="1.5"></circle><circle cx="15" cy="12" r="1.5"></circle><circle cx="9" cy="18" r="1.5"></circle><circle cx="15" cy="18" r="1.5"></circle></svg></span>
           <span class="step-number" aria-hidden="true">${i + 1}</span>
-          <div class="chain-model-label"><code>${esc(u.model ?? "")}</code><span class="muted">${esc(u.provider)}${u.provider && !cfg.providers[u.provider] ? " · удалён" : ""}</span>${typeof providerFolderBadgesFor === "function" ? providerFolderBadgesFor(u.provider) : ""}</div>
+          <div class="chain-model-label"><code>${esc(u.model ?? "")}</code><span class="chain-model-meta"><span class="muted">${esc(u.provider)}${u.provider && !cfg.providers[u.provider] ? " · удалён" : ""}</span>${typeof providerFolderBadgesFor === "function" ? providerFolderBadgesFor(u.provider) : ""}</span></div>
           <div class="row-controls">
             <button class="icon-button" type="button" data-a="up" data-i="${i}" ${i === 0 ? "disabled" : ""} aria-label="Переместить шаг ${i + 1} выше" data-tip="Выше"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"></path></svg></button>
             <button class="icon-button" type="button" data-a="down" data-i="${i}" ${i === ups.length - 1 ? "disabled" : ""} aria-label="Переместить шаг ${i + 1} ниже" data-tip="Ниже"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
