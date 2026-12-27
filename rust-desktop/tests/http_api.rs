@@ -2150,23 +2150,33 @@ async fn logs_clean_and_fake_stream_endings_differently() {
         .unwrap();
     assert_ne!(cut.status(), StatusCode::UNAUTHORIZED);
 
-    let logs: Value = proxy
-        .client
-        .get(proxy.url("/api/logs"))
-        .headers(auth)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let text = logs["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| row["line"].as_str().unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n");
+    // The fake-done line is written by the stream task after the client has
+    // already seen `[DONE]`, so poll for it instead of reading the log once:
+    // a single read raced the task and failed on a loaded machine.
+    let mut text = String::new();
+    for _ in 0..50 {
+        let logs: Value = proxy
+            .client
+            .get(proxy.url("/api/logs"))
+            .headers(auth.clone())
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        text = logs["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["line"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.contains("последний пакет проигнорирован") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     assert!(
         !text.contains("модель отправила последний пакет"),
         "a clean answer needs no extra info line: {text}"
