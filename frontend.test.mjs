@@ -122,7 +122,10 @@ run(`let cfg = {
   },
   imageSettings: { defaultProvider: "unselected", defaultModel: "cached-image", skillModels: { selected: ["cached-image"] } }
 }`)
-run(scripts.slice(scripts.indexOf("const plural ="), scripts.indexOf("\n\n", scripts.indexOf("const plural ="))))
+// The test slices helpers by newline markers; a Windows checkout turns the
+// scripts into CRLF, so normalize before searching.
+const lf = (text) => text.replace(/\r\n/g, "\n")
+run(lf(scripts).slice(lf(scripts).indexOf("const plural ="), lf(scripts).indexOf("\n\n", lf(scripts).indexOf("const plural ="))))
 run(scripts.slice(scripts.indexOf("const modelDetails ="), scripts.indexOf("async function api(")))
 run(scripts.slice(scripts.indexOf('let imageProviderFilter = ""'), scripts.indexOf("function imageResultValue(")))
 run(scripts.slice(scripts.indexOf("function removeModelFromChains"), scripts.indexOf("function removeImageModelsFromChains")))
@@ -452,7 +455,7 @@ test("update progress survives late events and missing content length", () => {
 test("log pages keep newest records on page one and prepend fresh lines at top", () => {
   // Page zero is the newest. Entries are shown newest-first within the page,
   // so fresh lines arrive at the top without rearranging older ones.
-  const logs = readFileSync(new URL("js/logs.js", FRONTEND), "utf8")
+  const logs = lf(readFileSync(new URL("js/logs.js", FRONTEND), "utf8"))
   const source = logs.slice(logs.indexOf("function logPageSlice"), logs.indexOf("\n\nfunction logMatches"))
   const sandbox = { lines: Array.from({ length: 5 }, (_, i) => `line-${i + 1}`) }
   vm.createContext(sandbox)
