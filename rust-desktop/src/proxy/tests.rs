@@ -339,6 +339,8 @@ pub(crate) fn test_state_with_config(config: Value) -> AppState {
         lifetime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
@@ -372,6 +374,8 @@ fn hourly_buckets_survive_the_day_rollover() {
         lifetime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
@@ -450,6 +454,8 @@ fn lifetime_totals_outlive_the_seven_day_window() {
         lifetime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
@@ -497,6 +503,8 @@ fn uptime_keeps_a_rolling_day_and_survives_a_restart() {
         lifetime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         lifetime_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         uptime: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+        provider_spend_persisted: std::sync::Arc::new(std::sync::Mutex::new(None)),
         image_tasks: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         checks: std::sync::Arc::new(super::checks::CheckManager::default()),
         client: reqwest::Client::new(),
@@ -1429,4 +1437,50 @@ fn search_parsers_read_both_catalogs() {
         "the query filters by skill name"
     );
     assert_eq!(anthropic_skill_names(&tree, "").len(), 2, "the empty query is the catalog");
+}
+
+#[test]
+fn a_provider_budget_survives_a_restart_and_a_spent_budget_is_exhausted() {
+    let path = std::env::temp_dir().join(format!(
+        "provider-proxy-provider-spend-test-{}.db",
+        now_ms()
+    ));
+    let _ = fs::remove_file(&path);
+    let storage = super::config::open_storage(&path).unwrap();
+    let mut state = test_state_with_config(json!({
+        "providers": {
+            "budgeted": {"tokenLimit": 100},
+            "unlimited": {}
+        }
+    }));
+    state.storage = std::sync::Arc::new(storage);
+    // Only a provider with a configured budget is tallied, and it counts what
+    // it is told (the stream tallies input + output).
+    super::metrics::record_provider_spend(&state, "budgeted", 40);
+    super::metrics::record_provider_spend(&state, "unlimited", 999);
+    assert_eq!(state.provider_spend.lock().unwrap().get("budgeted"), Some(&40));
+    assert!(!super::metrics::provider_limit_exhausted(&state, "budgeted"));
+    assert!(!super::metrics::provider_limit_exhausted(&state, "unlimited"));
+    assert!(!super::metrics::provider_limit_exhausted(&state, "missing"));
+    super::metrics::persist_provider_spend(&state);
+
+    // A fresh process reads the same counter back.
+    let reloaded =
+        super::metrics::load_provider_spend(&state.storage);
+    assert_eq!(reloaded.get("budgeted"), Some(&40));
+    assert_eq!(reloaded.get("unlimited"), None);
+    *state.provider_spend.lock().unwrap() = reloaded;
+
+    super::metrics::record_provider_spend(&state, "budgeted", 60);
+    assert!(
+        super::metrics::provider_limit_exhausted(&state, "budgeted"),
+        "spending exactly the limit spends the budget"
+    );
+    super::metrics::record_provider_spend(&state, "budgeted", 1000);
+    assert_eq!(
+        state.provider_spend.lock().unwrap().get("budgeted"),
+        Some(&1100),
+        "the counter keeps the real total; the GUI clamps the remaining figure"
+    );
+    let _ = fs::remove_file(&path);
 }

@@ -29,7 +29,10 @@ function pmCurrentLine() {
 function renderProviderModels() {
   const allNames = Object.keys(cfg.providers)
   const query = pmProviderFilter.trim().toLowerCase()
-  const names = query ? allNames.filter((name) => name.toLowerCase().includes(query)) : allNames
+  const listed = query ? allNames.filter((name) => name.toLowerCase().includes(query)) : allNames
+  const inFolder = (name) => typeof providerNameInFolderTab !== "function" || providerNameInFolderTab("pm", name)
+  const names = listed.filter(inFolder)
+  if (typeof renderProviderFolderTabs === "function") renderProviderFolderTabs("pm", listed, renderProviderModels)
   if (!allNames.length) {
     pmState = { provider: null, ids: [], filter: "", loading: false, error: null }
     pmCurrentLine()
@@ -38,8 +41,10 @@ function renderProviderModels() {
     $("pm-list").innerHTML = ""
     return
   }
-  if (!allNames.includes(pmState.provider))
-    pmState = { provider: allNames[0], ids: [...(cfg.providers[allNames[0]].models ?? [])], filter: "", loading: false, error: null }
+  if (!names.includes(pmState.provider)) {
+    const visible = names.length ? names : allNames
+    pmState = { provider: visible[0], ids: [...(cfg.providers[visible[0]].models ?? [])], filter: "", loading: false, error: null }
+  }
   pmCurrentLine()
   // The count is what the pane below ticks: the user's own selection, not the
   // models an auto-all provider adds in the background.
@@ -50,7 +55,7 @@ function renderProviderModels() {
   const counts = Object.fromEntries(names.map((name) => [name, selectedCount(name)]))
   $("pm-provider-options").innerHTML = names.length
     ? providerOptionsHtml(names, pmState.provider, counts)
-    : emptyStateHtml("ничего не найдено")
+    : emptyStateHtml(listed.length ? "в этой папке никого нет" : "ничего не найдено")
   // The provider list is a grid of buttons; an empty state inside it would sit
   // in the first cell, so it centers as a plain flex box instead.
   $("pm-provider-options").classList.toggle("is-empty", !names.length)

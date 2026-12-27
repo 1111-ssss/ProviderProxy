@@ -47,14 +47,18 @@ function renderMediaKind() {
 function renderImageGenerator() {
   const allNames = mediaProviders()
   const query = imageProviderFilter.trim().toLowerCase()
-  const shownNames = query ? allNames.filter((name) => name.toLowerCase().includes(query)) : allNames
+  const listed = query ? allNames.filter((name) => name.toLowerCase().includes(query)) : allNames
+  const inFolder = (name) => typeof providerNameInFolderTab !== "function" || providerNameInFolderTab("ig", name)
+  const shownNames = listed.filter(inFolder)
+  if (typeof renderProviderFolderTabs === "function") renderProviderFolderTabs("ig", listed, renderImageGenerator)
   const settings = imageSettings()
-  if (!allNames.includes(imageState.provider)) imageState.provider = allNames.includes(settings.defaultProvider) ? settings.defaultProvider : allNames[0] ?? null
+  if (!shownNames.includes(imageState.provider)) {
+    const visible = shownNames.length ? shownNames : allNames
+    imageState.provider = visible.includes(settings.defaultProvider) ? settings.defaultProvider : visible[0] ?? null
+  }
   $("ig-provider-options").innerHTML = shownNames.length
-    ? shownNames
-        .map((name) => `<button type="button" class="provider-option ${name === imageState.provider ? "active" : ""}" data-provider="${esc(name)}" role="option" aria-selected="${name === imageState.provider}"><strong>${esc(name)}</strong></button>`)
-        .join("")
-    : emptyStateHtml(allNames.length ? "ничего не найдено" : "моделей изображений и видео пока нет — обнови список на вкладке «Подключения» и отметь модели")
+    ? providerOptionsHtml(shownNames, imageState.provider)
+    : emptyStateHtml(allNames.length ? (listed.length ? "в этой папке никого нет" : "ничего не найдено") : "моделей изображений и видео пока нет — обнови список на вкладке «Подключения» и отметь модели")
   $("ig-provider-current").innerHTML = imageState.provider ? `<strong>${esc(imageState.provider)}</strong>` : "<strong>-</strong>"
   const ids = imageState.provider ? mediaModelIds(imageState.provider) : []
   const selectedModel = $("ig-model").value

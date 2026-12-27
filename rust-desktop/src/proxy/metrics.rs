@@ -276,6 +276,99 @@ pub(crate) fn persist_lifetime(state: &AppState) {
     }
 }
 
+/// Tokens (input + output) a provider consumed since its budget counter was
+/// last reset. Only moved where usage is tallied, and only for providers that
+/// have a budget, so setting a limit starts the spend from zero; the limit
+/// itself lives in the provider config (`tokenLimit`), so the GUI can change
+/// it without a restart.
+pub(crate) fn record_provider_spend(state: &AppState, provider: &str, tokens: u64) {
+    if tokens == 0 || provider_token_limit(state, provider) == 0 {
+        return;
+    }
+    *state
+        .provider_spend
+        .lock()
+        .unwrap()
+        .entry(provider.to_string())
+        .or_default() += tokens;
+}
+
+/// The configured token budget of a provider. 0 (or a missing/invalid value)
+/// means the provider has no budget and is never skipped.
+pub(crate) fn provider_token_limit(state: &AppState, provider: &str) -> u64 {
+    state
+        .config
+        .read()
+        .unwrap()
+        .get("providers")
+        .and_then(|providers| providers.get(provider))
+        .and_then(|definition| definition.get("tokenLimit"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+/// True when the provider's budget is spent. The proxy skips such a provider in
+/// chains instead of paying for the request the provider will not serve.
+pub(crate) fn provider_limit_exhausted(state: &AppState, provider: &str) -> bool {
+    let limit = provider_token_limit(state, provider);
+    if limit == 0 {
+        return false;
+    }
+    state
+        .provider_spend
+        .lock()
+        .unwrap()
+        .get(provider)
+        .copied()
+        .unwrap_or(0)
+        >= limit
+}
+
+/// Provider budget counters, stored as one small JSON blob in `settings` next
+/// to the lifetime totals. The same absolute value is written every tick, so a
+/// crash between ticks cannot double-count a request.
+pub(crate) fn load_provider_spend(storage: &Storage) -> HashMap<String, u64> {
+    let Ok(connection) = storage.connection.lock() else {
+        return HashMap::new();
+    };
+    connection
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'providerLimitSpend'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn persist_provider_spend(state: &AppState) {
+    let spend = state.provider_spend.lock().unwrap().clone();
+    let Ok(serialized) = serde_json::to_string(&spend) else {
+        return;
+    };
+    if state
+        .provider_spend_persisted
+        .lock()
+        .unwrap()
+        .as_deref()
+        .is_some_and(|last| last == serialized.as_str())
+    {
+        return;
+    }
+    let Ok(connection) = state.storage.connection.lock() else {
+        return;
+    };
+    let written = connection.execute(
+        "INSERT INTO settings(key, value) VALUES('providerLimitSpend', ?1) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![serialized],
+    );
+    if written.is_ok() {
+        *state.provider_spend_persisted.lock().unwrap() = Some(serialized);
+    }
+}
+
 /// One bucket's outcomes: answers delivered and attempts made.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub(crate) struct UptimeBucket {

@@ -33,7 +33,7 @@ function renderModelDialog() {
         <div class="chain-row" draggable="true" data-chain-index="${i}">
           <span class="drag-handle" data-tip="Перетащить модель"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.5"></circle><circle cx="15" cy="6" r="1.5"></circle><circle cx="9" cy="12" r="1.5"></circle><circle cx="15" cy="12" r="1.5"></circle><circle cx="9" cy="18" r="1.5"></circle><circle cx="15" cy="18" r="1.5"></circle></svg></span>
           <span class="step-number" aria-hidden="true">${i + 1}</span>
-          <div class="chain-model-label"><code>${esc(u.model ?? "")}</code><span class="muted">${esc(u.provider)}${u.provider && !cfg.providers[u.provider] ? " · удалён" : ""}</span></div>
+          <div class="chain-model-label"><code>${esc(u.model ?? "")}</code><span class="muted">${esc(u.provider)}${u.provider && !cfg.providers[u.provider] ? " · удалён" : ""}</span>${typeof providerFolderBadgesFor === "function" ? providerFolderBadgesFor(u.provider) : ""}</div>
           <div class="row-controls">
             <button class="icon-button" type="button" data-a="up" data-i="${i}" ${i === 0 ? "disabled" : ""} aria-label="Переместить шаг ${i + 1} выше" data-tip="Выше"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"></path></svg></button>
             <button class="icon-button" type="button" data-a="down" data-i="${i}" ${i === ups.length - 1 ? "disabled" : ""} aria-label="Переместить шаг ${i + 1} ниже" data-tip="Ниже"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></button>
@@ -79,13 +79,17 @@ function renderModelDialog() {
   const prefer = pickProvider ?? draft.upstreams.at(-1)?.provider ?? provNames[0]
   if (!pickProvider && prefer) pickProvider = prefer
   $("dm-current-line").innerHTML = `<strong>${ups.length ? `Модели в цепочке · ${ups.length}` : "Порядок цепочки"}</strong>`
-  $("dm-provider-current").innerHTML = `<strong>${esc(pickProvider ?? "Выбери провайдера")}</strong>`
 
   const providerQuery = chainProviderFilter.trim().toLowerCase()
-  const shownProviders = providerQuery ? provNames.filter((pn) => pn.toLowerCase().includes(providerQuery)) : provNames
+  const listedProviders = providerQuery ? provNames.filter((pn) => pn.toLowerCase().includes(providerQuery)) : provNames
+  const inFolder = (name) => typeof providerNameInFolderTab !== "function" || providerNameInFolderTab("dm", name)
+  const shownProviders = listedProviders.filter(inFolder)
+  if (typeof renderProviderFolderTabs === "function") renderProviderFolderTabs("dm", listedProviders, renderModelDialog)
+  if (!shownProviders.includes(pickProvider)) pickProvider = shownProviders[0] ?? listedProviders[0] ?? null
+  $("dm-provider-current").innerHTML = `<strong>${esc(pickProvider ?? "Выбери провайдера")}</strong>`
    $("dm-provider-options").innerHTML = shownProviders.length
     ? providerOptionsHtml(shownProviders, pickProvider)
-    : emptyInlineHtml("ничего не найдено")
+    : emptyInlineHtml(listedProviders.length ? "в этой папке никого нет" : "ничего не найдено")
   $("dm-provider-options").querySelectorAll("[data-provider]").forEach((button) => {
     button.onclick = () => {
       pickProvider = button.dataset.provider

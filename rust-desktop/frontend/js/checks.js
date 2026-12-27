@@ -24,10 +24,14 @@ function renderCheckPage() {
   }
   if (!providers.includes(checkState.provider)) checkState.provider = providers[0] ?? null
   const query = checkState.providerFilter.trim().toLowerCase()
-  const shown = query ? providers.filter((provider) => provider.toLowerCase().includes(query)) : providers
+  const listed = query ? providers.filter((provider) => provider.toLowerCase().includes(query)) : providers
+  const inFolder = (name) => typeof providerNameInFolderTab !== "function" || providerNameInFolderTab("check", name)
+  const shown = listed.filter(inFolder)
+  if (typeof renderProviderFolderTabs === "function") renderProviderFolderTabs("check", listed, renderCheckPage)
+  if (!shown.includes(checkState.provider)) checkState.provider = shown[0] ?? listed[0] ?? null
   $("check-provider-options").innerHTML = shown.length
     ? providerOptionsHtml(shown, checkState.provider, Object.fromEntries(shown.map((provider) => [provider, checkModelIds(provider).filter((model) => checkConnected(provider, model)).length])))
-    : emptyStateHtml(providers.length ? "ничего не найдено" : "нет провайдеров")
+    : emptyStateHtml(providers.length ? (listed.length ? "в этой папке никого нет" : "ничего не найдено") : "нет провайдеров")
   $("check-provider-options").classList.toggle("is-empty", !shown.length)
   $("check-provider-options").querySelectorAll("[data-provider]").forEach((button) => {
     button.onclick = () => {

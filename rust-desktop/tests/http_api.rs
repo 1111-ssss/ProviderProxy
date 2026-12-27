@@ -2292,3 +2292,278 @@ async fn video_tasks_proxy_create_poll_and_content() {
     assert_eq!(content.headers()["content-type"], "video/mp4");
     assert_eq!(content.bytes().await.unwrap().as_ref(), b"fake-mp4");
 }
+
+#[tokio::test]
+async fn token_limit_spends_tokens_then_skips_provider_without_a_request() {
+    let budgeted_hits = Arc::new(AtomicUsize::new(0));
+    let counter = budgeted_hits.clone();
+    let budgeted = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Json(json!({
+                    "model": "m",
+                    "choices": [{"message": {"content": "ok"}}],
+                    "usage": {"prompt_tokens": 6, "completion_tokens": 4}
+                }))
+            }
+        }),
+    ))
+    .await;
+    let backup = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            Json(json!({
+                "model": "m",
+                "choices": [{"message": {"content": "резерв"}}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1}
+            }))
+        }),
+    ))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "retryForever": false,
+        "providers": {
+            "budgeted": {"baseURL": budgeted.base_url, "tokenLimit": 10},
+            "backup": {"baseURL": backup.base_url}
+        },
+        "models": {
+            "alias": {"upstreams": [
+                {"provider": "budgeted", "model": "m"},
+                {"provider": "backup", "model": "m"}
+            ]}
+        }
+    }))
+    .await;
+
+    let call = |message: &'static str| {
+        let proxy = &proxy;
+        async move {
+            proxy
+                .client
+                .post(proxy.url("/v1/chat/completions"))
+                .json(&json!({"model": "alias", "messages": [{"role": "user", "content": message}]}))
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+
+    // First request: the budgeted provider answers and spends its 10-token budget.
+    let first = call("one").await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let body: Value = first.json().await.unwrap();
+    assert_eq!(body["model"], "m");
+    assert_eq!(body["choices"][0]["message"]["content"], "ok");
+    assert_eq!(budgeted_hits.load(Ordering::SeqCst), 1);
+
+    let limits: Value = proxy
+        .client
+        .get(proxy.url("/api/provider-limits"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(limits["spend"]["budgeted"], 10, "input + output tokens are the spend");
+    assert!(limits["spend"].get("backup").is_none(), "a provider without a limit is not tracked");
+
+    // Second request: the budget is spent, so the budgeted provider is never
+    // called and the chain fails over to the backup provider.
+    let second = call("two").await;
+    assert_eq!(second.status(), StatusCode::OK);
+    let body: Value = second.json().await.unwrap();
+    assert_eq!(body["choices"][0]["message"]["content"], "резерв");
+    assert_eq!(budgeted_hits.load(Ordering::SeqCst), 1, "no request was sent to an exhausted provider");
+
+    // Reset clears the spend and the provider is used again.
+    let reset: Value = proxy
+        .client
+        .post(proxy.url("/api/provider-limits/reset"))
+        .json(&json!({"provider": "budgeted"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(reset["spend"].get("budgeted").is_none(), "reset drops the spend entry");
+    let third = call("three").await;
+    assert_eq!(third.status(), StatusCode::OK);
+    assert_eq!(budgeted_hits.load(Ordering::SeqCst), 2, "after reset the budgeted provider is tried again");
+}
+
+#[tokio::test]
+async fn spent_token_limit_on_the_only_provider_fails_fast_without_retrying() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let provider = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Json(json!({
+                    "model": "m",
+                    "choices": [{"message": {"content": "ok"}}],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 5}
+                }))
+            }
+        }),
+    ))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "retryForever": true,
+        "providers": {"only": {"baseURL": provider.base_url, "tokenLimit": 10}},
+        "models": {"solo": {"upstreams": [{"provider": "only", "model": "m"}]}}
+    }))
+    .await;
+    let call = || async {
+        proxy
+            .client
+            .post(proxy.url("/v1/chat/completions"))
+            .json(&json!({"model": "solo", "messages": [{"role": "user", "content": "hi"}]}))
+            .send()
+            .await
+            .unwrap()
+    };
+    assert_eq!(call().await.status(), StatusCode::OK);
+    // With retryForever on, an exhausted budget must not hold the client for an
+    // hour: the chain can never answer without a reset, so it fails right away.
+    let started = std::time::Instant::now();
+    let second = call().await;
+    assert_eq!(second.status(), StatusCode::BAD_GATEWAY);
+    assert!(started.elapsed() < Duration::from_secs(3), "the run ends instead of retrying");
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "the exhausted provider got no request");
+    let body: Value = second.json().await.unwrap();
+    assert!(
+        body["error"]["message"].as_str().unwrap_or_default().contains("лимит токенов"),
+        "the error names the spent budget: {body}"
+    );
+}
+
+#[tokio::test]
+async fn streaming_answers_count_toward_the_token_limit() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let streaming = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"привет\"}}]}\n\n\
+                     data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                     data: {\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n\
+                     data: [DONE]\n\n",
+                )
+            }
+        }),
+    ))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "retryForever": false,
+        "providers": {"streamy": {"baseURL": streaming.base_url, "tokenLimit": 10}},
+        "models": {"solo": {"upstreams": [{"provider": "streamy", "model": "m"}]}}
+    }))
+    .await;
+    let response = proxy
+        .client
+        .post(proxy.url("/v1/chat/completions"))
+        .json(&json!({"model": "solo", "stream": true, "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await.unwrap();
+    assert!(body.contains("привет"), "the stream reached the client: {body}");
+    // Give the stream pump a moment to tally after the body closed.
+    for _ in 0..50 {
+        let limits: Value = proxy
+            .client
+            .get(proxy.url("/api/provider-limits"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if limits["spend"]["streamy"] == 10 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let limits: Value = proxy
+        .client
+        .get(proxy.url("/api/provider-limits"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(limits["spend"]["streamy"], 10, "streamed usage lands in the budget counter");
+    let second = proxy
+        .client
+        .post(proxy.url("/v1/chat/completions"))
+        .json(&json!({"model": "solo", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn renaming_or_deleting_a_provider_keeps_its_budget_counter() {
+    let provider = MockProvider::start(Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            Json(json!({
+                "model": "m",
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 6, "completion_tokens": 4}
+            }))
+        }),
+    ))
+    .await;
+    let proxy = TestProxy::start(json!({
+        "retryForever": false,
+        "providers": {"old": {"baseURL": provider.base_url, "tokenLimit": 10}},
+        "models": {"solo": {"upstreams": [{"provider": "old", "model": "m"}]}}
+    }))
+    .await;
+    let response = proxy
+        .client
+        .post(proxy.url("/v1/chat/completions"))
+        .json(&json!({"model": "solo", "messages": [{"role": "user", "content": "hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let renamed: Value = proxy
+        .client
+        .post(proxy.url("/api/provider-limits/rename"))
+        .json(&json!({"from": "old", "to": "new"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(renamed["spend"].get("old").is_none());
+    assert_eq!(renamed["spend"]["new"], 10, "the counter follows the new provider name");
+}
+

@@ -19,10 +19,14 @@ function renderOpenCodeModelDialog() {
   $("dom-tags").innerHTML = tagPickerHtml(directDraft.tags, "dom-tags")
   wireTagPicker("dom-tags", () => directDraft.tags, (tags) => (directDraft.tags = tags), renderOpenCodeModelDialog)
   const providerQuery = directDraft.providerFilter.trim().toLowerCase()
-  const shownProviders = providerQuery ? names.filter((name) => name.toLowerCase().includes(providerQuery)) : names
+  const listedProviders = providerQuery ? names.filter((name) => name.toLowerCase().includes(providerQuery)) : names
+  const inFolder = (name) => typeof providerNameInFolderTab !== "function" || providerNameInFolderTab("dom", name)
+  const shownProviders = listedProviders.filter(inFolder)
+  if (typeof renderProviderFolderTabs === "function") renderProviderFolderTabs("dom", listedProviders, renderOpenCodeModelDialog)
+  if (!shownProviders.includes(directDraft.provider)) directDraft.provider = shownProviders[0] ?? listedProviders[0] ?? ""
   $("dom-provider-options").innerHTML = shownProviders.length
     ? providerOptionsHtml(shownProviders, directDraft.provider)
-    : emptyInlineHtml(names.length ? "ничего не найдено" : "провайдеров пока нет — добавь их на вкладке «Провайдеры»")
+    : emptyInlineHtml(listedProviders.length ? "в этой папке никого нет" : names.length ? "ничего не найдено" : "провайдеров пока нет — добавь их на вкладке «Провайдеры»")
   $("dom-provider-filter").value = directDraft.providerFilter
   $("dom-provider-filter").oninput = (e) => {
     directDraft.providerFilter = e.target.value

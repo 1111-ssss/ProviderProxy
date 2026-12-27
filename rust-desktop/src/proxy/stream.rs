@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use super::{
-    metrics::{hour_stat, push_chat_log, session_stat, tally_usage},
+    metrics::{hour_stat, push_chat_log, record_provider_spend, session_stat, tally_usage},
     routing::model_label,
     types::AppState,
 };
@@ -863,6 +863,9 @@ pub(super) async fn stream_upstream_response(
             row.active_ms = row.active_ms.saturating_add(stream_ms);
         }
         drop(usage);
+        // A provider budget counts the tokens its answers consumed: the same
+        // input + output pair the statistics tables show.
+        record_provider_spend(&state, &provider, tokens_in.saturating_add(tokens_out));
         let mut lifetime = lifetime_state.lock().unwrap();
         lifetime.tokens_in += tokens_in;
         lifetime.tokens_out += tokens_out;

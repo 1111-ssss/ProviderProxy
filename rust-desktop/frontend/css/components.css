@@ -708,6 +708,34 @@
   #providers .provider-links { display: inline-flex; gap: 2px; vertical-align: middle; margin-left: 6px; }
   #providers .provider-links:empty { display: none; }
   #providers .provider-url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Folder tabs: one "Все" tab and one per folder, the same segmented look as
+     the usage groups. A tab carries its member count and a colour dot matching
+     the folder chip, so the same folder reads the same in every list. */
+  .provider-folder-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 0 0 12px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-inset); }
+  .provider-folder-tabs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 0 0 8px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-inset); }
+  .provider-folder-tabs[hidden] { display: none; }
+  .provider-folder-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .provider-folder-tab:hover:not(.active) { background: var(--surface); border-color: var(--border); color: var(--text); }
+  .provider-folder-tab.active { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--text); }
+  .provider-folder-tab-count { color: var(--faint); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .provider-folder-tab.active .provider-folder-tab-count { color: var(--muted); }
+  .provider-folder-bar .provider-folder-manage { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 28px; margin-left: auto; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+  .provider-folder-bar .provider-folder-manage svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .provider-folder-bar .provider-folder-manage:hover { border-color: transparent; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
+  /* One single-line row: name, action icons and folder chips sit inline, the
+     name column takes the width it needs and the URL column (width: 100% plus
+     max-width: 0) gives up space and ellipsises. The old allowed wrap made the
+     name column shrink to its widest word, pushing chips under the name and
+     the URL into the vertical middle of a tall row. */
+  #providers td { vertical-align: middle; }
+  #providers .provider-cell { white-space: nowrap; }
+  #providers .provider-name-line { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: middle; white-space: nowrap; }
+  #providers .provider-name-line .provider-links { margin-left: 0; }
+  #providers .provider-folders { display: inline-flex; flex-wrap: nowrap; gap: 4px; flex: 0 0 auto; }
+  #providers .provider-folders .tag-chip { font-size: 10px; min-height: 18px; padding: 0 6px; }
+  /* The "+N" counter is a quiet outline chip: it says more folders exist
+     without competing with the names of the visible ones. */
+  .provider-folders-more { border-style: dashed; border-color: var(--border-strong); background: transparent; color: var(--muted); font-weight: 600; }
   /* The actions cell stays a table cell: `display: flex` on a `td` takes it out
      of the table layout, which stretched the row and pushed the button away. */
   #providers td.provider-actions { text-align: right; }
@@ -715,6 +743,88 @@
   #providers .icon-action { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
   #providers .icon-action:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
   #providers .icon-action svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  /* Token budget: a quiet "3.5m/5m" cell; the spent total and the remaining
+     balance are in the tooltip. A spent budget turns red so an excluded
+     provider is obvious. The column has a fixed width and centers its header
+     and values, so the number never makes the columns jump as spend changes. */
+  #providers .provider-limit-head, #providers .provider-limit-cell { width: 148px; min-width: 148px; text-align: center; }
+  #providers .provider-limit { display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #providers .provider-limit.exhausted { color: var(--danger); font-weight: 600; }
+  /* The actions column keeps a fixed width as well: with the URL column taking
+     the rest, stable widths keep the buttons from shifting when content changes. */
+  #providers .provider-actions-head, #providers td.provider-actions { width: 96px; min-width: 96px; }
+  .provider-limit-field .provider-limit-controls { display: flex; gap: 6px; align-items: center; }
+  .provider-limit-field .provider-limit-controls input { flex: 1; min-width: 0; }
+  .provider-limit-field .provider-limit-controls .icon-action { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+  .provider-limit-field .provider-limit-controls .icon-action:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
+  .provider-limit-field .provider-limit-controls .icon-action svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .provider-limit-status { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .provider-limit-status.is-exhausted { color: var(--danger); font-weight: 600; }
+  /* The row's "＋" is the main folder action: a quiet filled button, like the
+     add button in the music player, so adding to a folder is easy to spot. */
+  #providers .provider-actions .icon-action.primary-action { color: var(--accent); }
+  #providers .provider-actions .icon-action.primary-action:hover:not(:disabled) { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  /* Folder chips wherever a provider is named: picker buttons, chain steps,
+     direct-model cards. Quieter than the name so the list stays scannable. */
+  /* The same shape for every provider button: the name sits on top, its
+     folder chips go on a second line under the name (wrapping freely), and
+     the model count stays on the right. Inline chips made one provider look
+     different from the next depending on how many folders it had. */
+  .provider-option .provider-option-main { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+  .provider-option .provider-folders { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 100%; }
+  .provider-option .provider-folders .tag-chip { font-size: 10px; min-height: 17px; padding: 0 5px; }
+  .chain-model .chain-provider-name { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Folder badges live inside the step chip, so every step keeps the same
+     width and the chips wrap within the box instead of hanging outside it. */
+  .chain .step .opencode-model { flex-wrap: wrap; row-gap: 4px; }
+  .chain .step .provider-folders { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+  .chain .step .provider-folders .tag-chip { font-size: 10px; min-height: 18px; padding: 0 6px; }
+  .chain-row .chain-model-label .provider-folders { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+  .chain-row .chain-model-label .provider-folders .tag-chip { font-size: 10px; min-height: 17px; padding: 0 5px; }
+  .model-badges .provider-folders { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  /* Provider "＋" menu: playlist-menu shape, rows with a tick, a name and a
+     member count, footer links for a new folder and the bulk checklist. */
+  .provider-folder-menu { width: 280px; max-width: min(280px, calc(100vw - 16px)); gap: 2px; }
+  .pf-menu-head { padding: 6px 10px 4px; color: var(--faint); font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .pf-menu-list { display: grid; gap: 1px; max-height: 260px; overflow-y: auto; }
+  .pf-menu-row { display: flex; align-items: center; gap: 8px; justify-content: flex-start; min-height: 34px; padding: 6px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font-size: 13px; text-align: left; }
+  .pf-menu-row:hover { background: var(--surface-hover); }
+  .pf-menu-check { flex: 0 0 14px; width: 14px; color: var(--accent); font-size: 13px; line-height: 1; text-align: center; }
+  .pf-menu-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pf-menu-count { flex: 0 0 auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .pf-menu-empty { padding: 8px 10px; color: var(--muted); font-size: 12px; }
+  .pf-menu-new { display: flex; gap: 6px; padding: 6px 6px 4px; }
+  .pf-menu-new input { flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 4px 8px; font-size: 12px; }
+  .pf-menu-new button { flex: 0 0 auto; min-height: 32px; padding: 4px 10px; font-size: 12px; }
+  .pf-menu-foot { display: flex; justify-content: space-between; gap: 8px; padding: 6px 4px 2px; margin-top: 2px; border-top: 1px solid var(--border); }
+  .link-button { min-height: 28px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--accent); font-size: 12px; font-weight: 600; }
+  .link-button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  /* Bulk checklist dialog: "Куда" target, search, summary and rows shaped like
+     the playlist picker — checkbox, name, folders on the right. */
+  #dlg-provider-bulk { width: min(560px, calc(100vw - 28px)); }
+  .provider-bulk-body { display: grid; gap: 10px; align-content: start; }
+  .provider-bulk-hint { margin: 0; }
+  .provider-bulk-body .field-block { display: grid; gap: 4px; }
+  .provider-bulk-target { display: flex; gap: 6px; align-items: center; }
+  .provider-bulk-target select { flex: 1 1 auto; min-width: 0; }
+  .provider-bulk-target .icon-action { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 38px; height: 38px; min-height: 38px; padding: 0; }
+  .provider-bulk-target .icon-action svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .provider-bulk-new-row { display: flex; gap: 6px; }
+  .provider-bulk-new-row[hidden] { display: none; }
+  .provider-bulk-new-row input { flex: 1 1 auto; min-width: 0; }
+  .provider-bulk-search { margin: 0; }
+  .provider-bulk-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+  .provider-bulk-list { display: grid; gap: 2px; max-height: min(46vh, 380px); min-height: 60px; overflow-y: auto; padding-right: 2px; scrollbar-width: thin; }
+  .pb-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+  .pb-row:hover { background: var(--surface-hover); }
+  .pb-row.picked { border-color: var(--accent-soft, color-mix(in srgb, var(--accent) 40%, transparent)); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .pb-row.locked { cursor: default; opacity: .6; }
+  .pb-row input { flex: 0 0 auto; min-height: 0; padding: 0; accent-color: var(--accent); }
+  .pb-row-name { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; flex: 1 1 auto; min-width: 0; }
+  .pb-row-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pb-row-name .provider-folders { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+  .pb-row-name .provider-folders .tag-chip { font-size: 10px; min-height: 17px; padding: 0 5px; }
+  .pb-row-where { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; text-align: right; }
   .filter-result { color: var(--muted); font-size: 12px; white-space: nowrap; }
   #dlg-confirm { width: min(440px, calc(100vw - 28px)); }
   .confirm-message { margin: 0; color: var(--text); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -955,7 +1065,8 @@
   .provider-picker { display: grid; gap: 8px; }
   .provider-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 7px; padding: 1px 2px 2px; }
   .provider-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 38px; text-align: left; }
-  .provider-option strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .provider-option .provider-option-main { flex: 1 1 auto; }
+  .provider-option strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .provider-option small { flex: 0 0 auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .provider-option.active { border-color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); }
   .provider-current { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-soft); }

@@ -69,6 +69,7 @@ function showTab(name) {
   if (name === "images") renderImageGenerator()
   if (name === "logs") loadLogs()
   if (name === "usage") loadUsage()
+  if (name === "providers") loadProviderLimits()
   // The boot call runs before uptime.js is loaded, so the tab draws itself.
   if (name === "uptime" && typeof refreshUptimeTab === "function") refreshUptimeTab()
 }

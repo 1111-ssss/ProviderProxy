@@ -335,6 +335,8 @@ const filterIconHtml = (id, label) => `<button id="${id}" class="search-filter" 
 
 const filters = new Map() // filter text per chips list, keyed by container id
 let providersFilter = ""
+// Picked provider folder on the Providers tab; "" means "Все".
+let providersFolderFilter = ""
 let pmProviderFilter = ""
 let modelSearch = ""
 // Checkbox filters: an empty set shows everything, any picked value narrows.

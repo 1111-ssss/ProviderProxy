@@ -5,6 +5,8 @@ async function deleteProvider(name) {
   const chainsBefore = chainFillSnapshot()
   delete cfg.providers[name]
   removeProviderReferences(name)
+  // A provider re-created under the same name starts with a fresh budget.
+  if (typeof resetProviderLimit === "function") resetProviderLimit(name, true)
   save(); renderAll()
   reportEmptiedChains(chainsBefore)
   return true
@@ -13,23 +15,24 @@ async function deleteProvider(name) {
 function renderProviders() {
   const box = $("providers")
   const allEntries = Object.entries(cfg.providers)
+  const allNames = allEntries.map(([name]) => name)
   const query = providersFilter.trim().toLowerCase()
-  // baseURL stays searchable even though the row only shows the name.
-  const shown = query
-    ? allEntries.filter(([name, p]) => `${name} ${p.baseURL ?? ""}`.toLowerCase().includes(query))
-    : allEntries
+  const names = providerListNames(allNames, query, providersFolderFilter)
+  const shown = names.map((name) => [name, cfg.providers[name]])
   // A row carries the name, its actions and the URL it points at; the model
   // count lives in the dialog, so a long list stays one line per provider.
+  const showLimits = typeof hasProviderTokenLimits === "function" && hasProviderTokenLimits()
   box.innerHTML = shown.length
-    ? `<tr><th>имя</th><th>baseURL</th><th></th></tr>${shown
+    ? `<tr><th>имя</th><th>baseURL</th>${showLimits ? `<th class="provider-limit-head">лимит токенов</th>` : ""}<th class="provider-actions-head"></th></tr>${shown
         .map(([name, p]) => `<tr data-provider="${esc(name)}">
-        <td><b>${esc(name)}</b><span class="provider-links">
+        <td class="provider-cell"><div class="provider-name-line"><b>${esc(name)}</b><span class="provider-links">
           ${p.homepage ? `<button type="button" class="icon-action" data-a="homepage" data-tip="Открыть страницу провайдера" aria-label="Открыть страницу провайдера"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></svg></button>` : ""}
           ${p.checkin ? `<button type="button" class="icon-action" data-a="checkin" data-tip="Открыть чекин" aria-label="Открыть чекин"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12v9H4v-9"></path><path d="M2 7h20v5H2z"></path><path d="M12 22V7"></path><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"></path><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"></path></svg></button>` : ""}
           ${p.uptimeScript || p.uptimeScriptPath ? `<button type="button" class="icon-action" data-a="uptime" data-tip="Аптайм моделей" aria-label="Аптайм моделей"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"></path></svg></button>` : ""}
-        </span></td>
+        </span>${providerFolderBadgesHtml(p)}</div></td>
         <td class="muted"><span class="provider-url" data-tip="${esc(p.baseURL ?? "")}">${esc(p.baseURL ?? "")}</span></td>
-        <td class="provider-actions"><button type="button" class="icon-action" data-a="edit" data-tip="Изменить" aria-label="Изменить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button></td>
+        ${showLimits ? `<td class="provider-limit-cell">${providerLimitCellHtml(name)}</td>` : ""}
+        <td class="provider-actions"><button type="button" class="icon-action primary-action" data-a="folders" data-tip="Добавить в папку" aria-label="Добавить в папку ${esc(name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button><button type="button" class="icon-action" data-a="edit" data-tip="Изменить" aria-label="Изменить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button></td>
       </tr>`)
         .join("")}`
     : ""
@@ -38,8 +41,12 @@ function renderProviders() {
     if (p?.homepage) row.querySelector('[data-a="homepage"]').onclick = () => openUrl(p.homepage)
     if (p?.checkin) row.querySelector('[data-a="checkin"]').onclick = () => openUrl(p.checkin)
     if (p?.uptimeScript || p?.uptimeScriptPath) row.querySelector('[data-a="uptime"]').onclick = () => openUptimeDialog(row.dataset.provider)
+    row.querySelector('[data-a="folders"]').onclick = (event) => openProviderFolderMenu(event.currentTarget, row.dataset.provider)
     row.querySelector('[data-a="edit"]').onclick = () => openProviderDialog(row.dataset.provider)
   }
+  // Tab counts follow the search query but not the active tab, so picking a
+  // folder never makes the other tabs read zero.
+  renderProviderFolderTabs("providers", allNames.filter((name) => providerFilterMatches({ ...cfg.providers[name], name }, query, "")), renderProviders)
   // Clicking the checkin button must also cover providers the filter hides:
   // the button is about every configured checkin, not what is on screen.
   $("p-checkins").style.display = allEntries.some(([, p]) => p.checkin) ? "" : "none"
@@ -119,7 +126,7 @@ function renderModels() {
               .map(
                 (u, i) => `
                 <div class="step">
-                  <span class="n">${i + 1}.</span><span class="opencode-model chain-model"><strong>${esc(u.model ?? "")}</strong></span>${u.provider && !cfg.providers[u.provider] ? `<span class="muted">(провайдер удалён)</span>` : ""}
+                  <span class="n">${i + 1}.</span><span class="opencode-model chain-model"><strong>${esc(u.model ?? "")}</strong>${u.provider ? `<span class="chain-provider-name">${esc(u.provider)}</span>` : ""}${u.provider && typeof providerFolderBadgesFor === "function" ? providerFolderBadgesFor(u.provider) : ""}${u.provider && !cfg.providers[u.provider] ? `<span class="muted">(провайдер удалён)</span>` : ""}</span>
         </div>`,
               )
               .join("")
@@ -369,7 +376,7 @@ function renderOpencodeModels() {
            return `<div class="card direct-model-card${enabled ? "" : " chain-disabled"}" data-provider="${esc(provider)}">
             <div class="model-card-head">
               <b class="model-title">${esc(provider)}</b>
-              <div class="model-badges">${tagChipsHtml(def?.tags)}</div>
+              <div class="model-badges">${typeof providerFolderBadgesFor === "function" ? providerFolderBadgesFor(provider) : ""}${tagChipsHtml(def?.tags)}</div>
               <div class="head-controls">
                 <label class="chain-toggle ${enabled ? "is-on" : "is-off"}" data-tip="${enabled ? "Убрать модели провайдера из публикации" : "Вернуть модели провайдера в публикацию"}" aria-label="${enabled ? "Активен" : "Скрыт"}">
                   <input type="checkbox" data-a="toggle" ${enabled ? "checked" : ""}>
@@ -1730,6 +1737,7 @@ $("providers-filter").oninput = (e) => {
 }
 $("providers-filter-clear").onclick = () => {
   providersFilter = ""
+  providersFolderFilter = ""
   $("providers-filter").value = ""
   renderProviders()
   $("providers-filter").focus()

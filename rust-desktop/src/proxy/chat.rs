@@ -19,9 +19,9 @@ use super::{
     auth::authorized,
     handlers::json_error,
     metrics::{
-        hour_stat, model_stat, provider_stat, push_chat_log, record_chain_uptime,
-        record_model_uptime, revert_model_uptime, session_idle_gap, session_request_end,
-        session_request_start, session_stat,
+        hour_stat, model_stat, provider_limit_exhausted, provider_stat, push_chat_log,
+        record_chain_uptime, record_model_uptime, revert_model_uptime, session_idle_gap,
+        session_request_end, session_request_start, session_stat,
     },
     routing::{failover_status, model_label, rank_chain, with_model},
     stream::stream_upstream_response,
@@ -832,6 +832,9 @@ async fn run_chain(
     // row with nothing usable and it is blocked like any other dead model.
     const UNUSABLE_ATTEMPTS: u32 = 3;
     let mut unusable_attempts: HashMap<String, u32> = HashMap::new();
+    // Providers already reported as out of budget in this request, so a retry
+    // round does not repeat the same skip line.
+    let mut limit_skipped: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
         if retry_stream.client_gone() {
             break;
@@ -871,6 +874,24 @@ async fn run_chain(
         let mut round_permanent = true;
         while let Some(item) = queue.pop_front() {
             let upstream = &item;
+            // A provider whose token budget is spent is skipped before any
+            // request: trying it would only spend the user's quota elsewhere.
+            if provider_limit_exhausted(&state, &upstream.name) {
+                last_error = format!("{}: лимит токенов исчерпан", upstream.name);
+                if limit_skipped.insert(upstream.name.clone()) {
+                    push_chat_log(
+                        &state,
+                        session.as_deref(),
+                        format!(
+                            "{exposed} → {}: {} — лимит токенов исчерпан, провайдер пропущен{}",
+                            attempt_log_kind(&chain, upstream),
+                            model_label(&exposed, &upstream.name, &upstream.model),
+                            failover_note(&chain, upstream)
+                        ),
+                    );
+                }
+                continue;
+            }
             let key = cooldown_key(upstream);
             let blocked = state
                 .cooldowns
@@ -1207,6 +1228,16 @@ async fn run_chain(
         // A chain with no usable upstream can never answer: retrying it would
         // spin for the whole window while the client waits for nothing.
         if !retry_forever || chain.is_empty() || started.elapsed() > RETRY_WINDOW {
+            break;
+        }
+        // A spent token budget does not refill by waiting, so a chain whose
+        // every link is out of budget ends the run instead of retrying for an
+        // hour behind an open socket.
+        if chain
+            .iter()
+            .all(|upstream| provider_limit_exhausted(&state, &upstream.name))
+        {
+            last_error = "лимит токенов исчерпан у всех провайдеров цепочки".to_string();
             break;
         }
         // Every model in this round was a dead key or a model the provider no

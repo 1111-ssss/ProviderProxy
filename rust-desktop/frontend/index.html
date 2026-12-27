@@ -88,6 +88,7 @@
       <button id="p-checkins" type="button" style="display:none" data-tip="Открыть все чек-ины"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"></rect><path d="M12 8v13"></path><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"></path><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8"></path><path d="M16.5 8a2.5 2.5 0 0 0 0-5C13 3 12 8 12 8"></path></svg>Чек-ины</button>
       <button class="primary" id="p-add" type="button"><svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Добавить</button>
     </div>
+    <div class="tag-category-bar provider-folder-bar" id="providers-folder-bar" role="tablist" aria-label="Папки провайдеров"></div>
     <table id="providers"></table>
     <div id="providers-empty"></div>
   </section>
@@ -98,6 +99,7 @@
       <button type="button" class="field-help" data-hint="Включение моделей провайдера. Только включенные модели могут быть использованы в дальнейшем." aria-label="Что на вкладке «Подключения»">?</button>
     </div>
     <div class="pm-providers-pane">
+      <div class="provider-folder-tabs" id="provider-folder-tabs-pm" role="tablist" aria-label="Папки провайдеров" hidden></div>
       <div class="filter-bar">
         <label class="search-field">
           <span class="sr-only">Поиск</span>
@@ -218,6 +220,7 @@
           <button id="ig-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
         </label>
       </div>
+      <div class="provider-folder-tabs" id="provider-folder-tabs-ig" role="tablist" aria-label="Папки провайдеров" hidden></div>
       <div id="ig-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры с моделями изображений и видео"></div>
     </div>
     <div class="row">
@@ -314,6 +317,7 @@
       <button type="button" class="field-help" data-hint="Dubias проверяет выбранные модели напрямую у провайдера и определяет отпечаток модели." aria-label="Что проверяет вкладка «Проверка»">?</button>
     </div>
     <div id="check-selection-view" class="check-selection-view">
+      <div class="provider-folder-tabs" id="provider-folder-tabs-check" role="tablist" aria-label="Папки провайдеров" hidden></div>
       <div class="pm-providers-pane">
         <div class="filter-bar"><label class="search-field"><span class="sr-only">Поиск провайдеров</span><input id="check-provider-filter" placeholder="Поиск провайдеров" autocomplete="off"><button id="check-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск провайдеров" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label></div>
         <div id="check-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры для проверки"></div>
@@ -734,6 +738,12 @@
           <button type="button" id="dp-key-reveal" class="field-reset" aria-label="Показать ключ" aria-pressed="false" data-tip="Показать ключ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
         </span>
       </label>
+      <div class="dialog-tag-row">
+        <span class="field-label">Папки
+          <button type="button" class="field-help" data-hint="Категории для сортировки провайдеров, например «Основные» или «Не работает». Провайдер может лежать сразу в нескольких папках." aria-label="Что значит «Папки»">?</button>
+        </span>
+        <div id="dp-folders" class="tag-picker" role="group" aria-label="Папки провайдера"></div>
+      </div>
       <!-- Everything past the three required fields stays folded: the common
            edit is the URL or the key, and an open wall of optional inputs
            buried them. -->
@@ -751,6 +761,16 @@
           </span>
           <input id="dp-checkin" placeholder="https://provider.example/checkin">
         </label>
+        <div class="field-block provider-limit-field">
+          <label for="dp-token-limit" class="field-label">Лимит токенов (опционально)
+            <button type="button" class="field-help" data-hint="Сколько токенов (вход + выход) можно потратить у провайдера. Можно писать число или сокращение: 5kk, 1.5m. Когда лимит исчерпан, провайдер пропускается в цепочках. Пусто — без лимита." aria-label="Что значит «Лимит токенов»">?</button>
+          </label>
+          <div class="provider-limit-controls">
+            <input id="dp-token-limit" placeholder="например 5kk или 1.5m" autocomplete="off" inputmode="text">
+            <button type="button" id="dp-token-limit-reset" class="icon-action" data-tip="Сбросить расход" aria-label="Сбросить расход" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"></path><path d="M3 3v5h5"></path></svg></button>
+          </div>
+          <span id="dp-token-limit-status" class="provider-limit-status"></span>
+        </div>
         <div class="field-block">
           <span class="field-label">Скрипт аптайма (опционально)
             <button type="button" class="field-help" data-hint="Python-скрипт, который печатает JSON вида {&quot;bars&quot;:[{&quot;label&quot;:&quot;модель&quot;,&quot;percent&quot;:97.5}]} в stdout. Переменные окружения: PP_PROXY_URL, PP_PROXY_TOKEN, PP_PROVIDER, PP_MODELS_API." aria-label="Что значит «Скрипт аптайма»">?</button>
@@ -792,6 +812,7 @@
       <div class="pm-splitter" aria-hidden="true"></div>
       <div id="dm-provider-current" class="dm-current-line"><strong>Выбери провайдера</strong></div>
       <label class="search-field dm-provider-search"><span class="sr-only">Поиск провайдера</span><input id="dm-provider-filter" placeholder="Поиск провайдера" autocomplete="off"><button id="dm-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label>
+      <div class="provider-folder-tabs" id="provider-folder-tabs-dm" role="tablist" aria-label="Папки провайдеров" hidden></div>
       <div id="dm-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры для цепочки"></div>
       <div id="dm-pick-list" class="direct-model-grid"></div>
     </div>
@@ -814,6 +835,7 @@
       </div>
       <div class="dom-providers-pane">
         <label class="search-field"><span class="sr-only">Поиск провайдера</span><input id="dom-provider-filter" placeholder="Поиск провайдера" autocomplete="off"><button id="dom-provider-filter-clear" class="search-clear" type="button" aria-label="Очистить поиск" data-tip="Очистить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button></label>
+        <div class="provider-folder-tabs" id="provider-folder-tabs-dom" role="tablist" aria-label="Папки провайдеров" hidden></div>
         <div id="dom-provider-options" class="provider-options" role="listbox" aria-label="Провайдеры для модели"></div>
       </div>
       <div class="pm-splitter" aria-hidden="true"></div>
@@ -1164,6 +1186,60 @@
   </form>
 </dialog>
 
+<!-- Диалог: папки провайдеров -->
+<dialog id="dlg-provider-folders" aria-labelledby="pf-title">
+  <form method="dialog" id="pf-form" class="dialog-form">
+    <div class="dialog-header">
+      <h3 id="pf-title">Папки провайдеров</h3>
+    </div>
+    <div class="dialog-body">
+      <div id="pf-list" class="tag-registry"></div>
+      <div class="row tag-registry-add">
+        <input id="pf-new" placeholder="новая папка" aria-label="Новая папка" autocomplete="off">
+        <button type="button" id="pf-add" class="icon-action" aria-label="Добавить папку" data-tip="Добавить"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      </div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="pf-cancel">Отмена</button>
+      <button value="save" class="primary">Сохранить</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Диалог: массово добавить провайдеров в папку -->
+<dialog id="dlg-provider-bulk" aria-labelledby="pb-title">
+  <form method="dialog" id="pb-form" class="dialog-form">
+    <div class="dialog-header">
+      <h3 id="pb-title">Добавить провайдеров в папку</h3>
+    </div>
+    <div class="dialog-body provider-bulk-body">
+      <p class="muted provider-bulk-hint">Отметь провайдеров и выбери папку. Провайдер может лежать сразу в нескольких папках.</p>
+      <div class="field-block">
+        <label for="pb-target" class="field-label">Куда</label>
+        <div class="provider-bulk-target">
+          <select id="pb-target" aria-label="Папка назначения"></select>
+          <button type="button" id="pb-new" class="icon-action" data-tip="Новая папка" aria-label="Новая папка"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+        </div>
+      </div>
+      <div class="provider-bulk-new-row" id="pb-new-row" hidden>
+        <input id="pb-new-name" type="text" maxlength="60" placeholder="Название новой папки" aria-label="Название новой папки" autocomplete="off">
+        <button type="button" id="pb-new-confirm" class="primary">Создать</button>
+        <button type="button" id="pb-new-cancel">Отмена</button>
+      </div>
+      <label class="search-field provider-bulk-search">
+        <span class="sr-only">Поиск провайдера</span>
+        <input id="pb-search" type="search" placeholder="Найти провайдера" autocomplete="off">
+      </label>
+      <div class="provider-bulk-summary"><span id="pb-count">Ничего не выбрано</span><button type="button" class="link-button" id="pb-clear" hidden>Снять выбор</button></div>
+      <div class="provider-bulk-list" id="pb-list" role="group" aria-label="Провайдеры"></div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="pb-cancel">Отмена</button>
+      <button type="button" id="pb-confirm" class="primary" disabled>Добавить</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Меню поиска: фильтры или действия, открывается кнопкой внутри поля -->
 <div id="search-menu" class="search-menu" role="menu" hidden></div>
 
@@ -1175,6 +1251,8 @@
 <link rel="stylesheet" href="/css/pages.css">
 <script src="/js/core.js"></script>
 <script src="/js/tags.js"></script>
+<script src="/js/provider-folders.js"></script>
+<script src="/js/provider-limits.js"></script>
 <script src="/js/facets.js"></script>
 <script src="/js/providers.js"></script>
 <script src="/js/dialogs-provider.js"></script>

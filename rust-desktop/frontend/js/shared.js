@@ -15,8 +15,16 @@ function modelCardsHtml(provider, ids, { checked = () => false, disabled = false
 /// many models of that provider are selected.
 function providerOptionsHtml(names, current, counts = null) {
   return names
-    .map((name) => `<button type="button" class="provider-option ${name === current ? "active" : ""}" data-provider="${esc(name)}" role="option" aria-selected="${name === current}"><strong>${esc(name)}</strong>${counts ? `<small>${counts[name] ?? 0}</small>` : ""}</button>`)
+    .map((name) => `<button type="button" class="provider-option ${name === current ? "active" : ""}" data-provider="${esc(name)}" role="option" aria-selected="${name === current}">${providerOptionContentHtml(name, counts ? (counts[name] ?? 0) : null)}</button>`)
     .join("")
+}
+
+/// One provider for a picker pane. Folder chips ride along wherever providers
+/// are chosen (Connections, Checks, the chain/model dialogs), so the user can
+/// tell a good provider from a dead one without opening the Providers tab.
+function providerOptionContentHtml(name, count = null) {
+  const folders = typeof providerFolderBadgesFor === "function" ? providerFolderBadgesFor(name) : ""
+  return `<span class="provider-option-main"><strong>${esc(name)}</strong>${folders}</span>${count === null ? "" : `<small>${count ?? 0}</small>`}`
 }
 
 /// Search field with the shared clear button and, optionally, a filter button.

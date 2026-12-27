@@ -683,6 +683,7 @@ async function load() {
     const chainsChanged = removeImageModelsFromChains()
     if (chainsChanged) save()
     renderAll()
+    loadProviderLimits()
     // The boot tab may already be the check tab, drawn before this config
     // arrived; redraw it now that providers and models exist.
     if (tab === "check") renderCheckPage()
@@ -727,6 +728,9 @@ setInterval(() => {
   if (document.hidden) return
   if (tab === "logs") loadLogs()
   if (tab === "usage") loadUsage()
+  // Remaining token budgets move with traffic from any client, so the
+  // providers tab refreshes its spend snapshot on the same tick.
+  if (tab === "providers") loadProviderLimits()
 }, 3000)
 
 showTab(tab)

@@ -237,6 +237,14 @@ pub(crate) struct AppState {
     /// Answers the proxy delivered, per model and per chain. A rolling 24-hour
     /// window of five-minute slots, saved to SQLite so a restart keeps it.
     pub(crate) uptime: Arc<Mutex<super::metrics::UptimeCounters>>,
+    /// Tokens (input + output) spent per provider since the user set its
+    /// `tokenLimit`. The limit is a budget, not a rate, so the counter only
+    /// moves when the user sets a new limit or resets it by hand. Keyed by the
+    /// provider name from the config; a rename moves the entry.
+    pub(crate) provider_spend: Arc<Mutex<HashMap<String, u64>>>,
+    /// Last serialized `provider_spend` blob written, so the one-second writer
+    /// skips SQLite when no traffic changed the counters.
+    pub(crate) provider_spend_persisted: Arc<Mutex<Option<String>>>,
     /// External uptime the provider scripts reported, pushed by the GUI:
     /// `provider -> model -> percent`. The chain ranking reads it to prefer a
     /// model the provider's own status page calls healthy.

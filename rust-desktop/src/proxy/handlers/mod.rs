@@ -22,8 +22,8 @@ use super::{
         export_config, merge_config_secrets, merge_imported_config, public_config, save_config,
     },
     metrics::{
-        cooldown_snapshot, log_count, log_page, now_ms, persist_usage, push_log,
-        uptime_snapshot, usage_history_view, USAGE_RETENTION_DAYS,
+        cooldown_snapshot, log_count, log_page, now_ms, persist_provider_spend, persist_usage,
+        push_log, uptime_snapshot, usage_history_view, USAGE_RETENTION_DAYS,
     },
     opencode::{default_opencode_config_setting, sync_opencode},
     routing::{add_model_metadata, direct_model_ids, map_headers, string_field, subst},
@@ -33,6 +33,7 @@ use super::{
 mod config;
 mod checks;
 mod images;
+mod limits;
 mod observe;
 mod video;
 mod uptime;
@@ -41,6 +42,7 @@ pub(crate) use config::*;
 pub(crate) use checks::*;
 pub(crate) use images::{image_authorized, write_image_code};
 pub(crate) use images::*;
+pub(crate) use limits::*;
 pub(crate) use observe::*;
 pub(crate) use video::*;
 pub(crate) use uptime::*;

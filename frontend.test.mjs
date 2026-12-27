@@ -98,7 +98,13 @@ const element = (id) => {
   if (!elements.has(id)) elements.set(id, { value: "", innerHTML: "", querySelectorAll: () => [] })
   return elements.get(id)
 }
-const context = vm.createContext({ $: element, save: () => {}, esc: (s) => String(s ?? ""), emptyStateHtml: (message) => `<div class="sessions-empty"><strong>${message}</strong></div>` })
+const context = vm.createContext({
+  $: element,
+  save: () => {},
+  esc: (s) => String(s ?? ""),
+  emptyStateHtml: (message) => `<div class="sessions-empty"><strong>${message}</strong></div>`,
+  providerOptionsHtml: (names) => names.map((name) => `<button type="button" class="provider-option" data-provider="${name}" role="option"><strong>${name}</strong></button>`).join(""),
+})
 const run = (code) => vm.runInContext(code, context)
 
 run(`let cfg = {
@@ -608,36 +614,47 @@ test("reset buttons appear only for non-default values, using the backend defaul
 
 test("the provider table shows the name and its actions, not baseURL or a model count", () => {
   const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
+  const folders = readFileSync(new URL("js/provider-folders.js", FRONTEND), "utf8")
   const source = providers.slice(providers.indexOf("function renderProviders()"), providers.indexOf('$("p-checkins").onclick'))
-  const box = { innerHTML: "", querySelectorAll: () => [] }
+  const box = { innerHTML: "", querySelectorAll: () => [], querySelector: () => null }
   const emptyBox = { innerHTML: "" }
-  const checkins = { style: {} }
+  // `$` fallback shared by the dialog nodes: the folder module wires its close
+  // handler at load time, so it must accept addEventListener.
+  const checkins = { style: {}, addEventListener() {} }
+  const folderBar = { innerHTML: "", querySelectorAll: () => [], querySelector: () => ({}) }
+  const nodes = { providers: box, "providers-empty": emptyBox, "providers-folder-bar": folderBar, "p-checkins": checkins, "providers-bulk-bar": { hidden: true, innerHTML: "", querySelector: () => ({}) } }
   const sandbox = {
     cfg: { providers: {
       alpha: { baseURL: "https://a.example/v1", models: ["m1", "m2"], homepage: "https://a.example" },
       beta: { baseURL: "https://b.example/v1", models: ["m3"], checkin: "https://b.example/checkin" },
     } },
     providersFilter: "",
+    providersFolderFilter: "",
     esc: (s) => String(s ?? ""),
+    tagColor: () => "#6f99ed",
     emptyStateHtml: (message) => `<div class="sessions-empty"><strong>${message}</strong></div>`,
-    $: (id) => id === "providers" ? box : id === "providers-empty" ? emptyBox : checkins,
+    $: (id) => nodes[id] ?? checkins,
     openProviderDialog() {}, openUrl() {},
   }
   vm.createContext(sandbox)
+  vm.runInContext(folders, sandbox)
   vm.runInContext(source, sandbox)
   vm.runInContext("renderProviders()", sandbox)
   // A table row, one line per provider: the name with its icons right after it,
   // the URL in its own column and a bare edit icon at the end.
   assert.match(box.innerHTML, /<tr data-provider="alpha"/, "providers render as table rows")
   assert.match(box.innerHTML, /<th>имя<\/th><th>baseURL<\/th>/, "the URL has its own column")
-  assert.match(box.innerHTML, /<b>alpha<\/b><span class="provider-links">/, "the action icons follow the name, not a separate column")
+  assert.match(box.innerHTML, /<div class="provider-name-line"><b>alpha<\/b><span class="provider-links">/, "the action icons follow the name, not a separate column")
   assert.match(box.innerHTML, /data-a="edit"[^>]*aria-label="Изменить"/, "every row has an edit action")
+  assert.match(box.innerHTML, /data-a="folders"[^>]*aria-label="Добавить в папку alpha"/, "every row has a folder action")
   assert.doesNotMatch(box.innerHTML, /<span>Изменить<\/span>/, "the edit action is an icon, not a label")
   assert.match(box.innerHTML, /provider-url/, "the baseURL is shown")
   assert.doesNotMatch(box.innerHTML, /provider-card/, "no card markup")
   assert.doesNotMatch(box.innerHTML, />2</, "the model count is gone")
   assert.match(box.innerHTML, /data-a="homepage"/, "homepage link is kept")
   assert.match(box.innerHTML, /data-a="checkin"/, "checkin link is kept")
+  assert.match(folderBar.innerHTML, /data-manage-folders/, "the manage button opens the folder registry")
+  assert.doesNotMatch(box.innerHTML, /type="checkbox"/, "no selection checkbox column in the table")
   sandbox.providersFilter = "b.example"
   vm.runInContext("renderProviders()", sandbox)
   assert.match(box.innerHTML, /data-provider="beta"/, "search still matches the hidden baseURL")
@@ -649,6 +666,68 @@ test("the provider table shows the name and its actions, not baseURL or a model 
   const components = readFileSync(new URL("css/components.css", FRONTEND), "utf8")
   assert.match(components, /#providers th:nth-child\(2\)[^}]*width: 100%/, "the URL takes the free width")
   assert.match(components, /#providers th:not\(:nth-child\(2\)\)[^}]*white-space: nowrap/, "name and actions never wrap")
+})
+
+test("provider folders filter the table by tab and badge the names", () => {
+  const providers = readFileSync(new URL("js/providers.js", FRONTEND), "utf8")
+  const folders = readFileSync(new URL("js/provider-folders.js", FRONTEND), "utf8")
+  const source = providers.slice(providers.indexOf("function renderProviders()"), providers.indexOf('$("p-checkins").onclick'))
+  const box = { innerHTML: "", querySelectorAll: () => [], querySelector: () => null }
+  const emptyBox = { innerHTML: "" }
+  // `$` fallback shared by the dialog nodes: the folder module wires its close
+  // handler at load time, so it must accept addEventListener.
+  const checkins = { style: {}, addEventListener() {} }
+  const folderBar = { innerHTML: "", querySelectorAll: () => [], querySelector: () => ({}) }
+  const nodes = { providers: box, "providers-empty": emptyBox, "providers-folder-bar": folderBar, "p-checkins": checkins }
+  const sandbox = {
+    cfg: {
+      providerFolders: ["основные", "хуйня", "пустая"],
+      providers: {
+        alpha: { baseURL: "https://a.example/v1", folders: ["основные"] },
+        beta: { baseURL: "https://b.example/v1", folders: ["основные", "хуйня"] },
+        gamma: { baseURL: "https://g.example/v1" },
+        delta: { baseURL: "https://d.example/v1", folders: ["хуйня"] },
+      },
+    },
+    providersFilter: "",
+    providersFolderFilter: "",
+    esc: (s) => String(s ?? ""),
+    tagColor: () => "#6f99ed",
+    emptyStateHtml: (message) => `<div class="sessions-empty"><strong>${message}</strong></div>`,
+    $: (id) => nodes[id] ?? checkins,
+    openProviderDialog() {}, openUrl() {},
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(folders, sandbox)
+  vm.runInContext(source, sandbox)
+  vm.runInContext("renderProviders()", sandbox)
+  // The badge sits after the action icons, not before the name.
+  assert.match(box.innerHTML, /<span class="provider-folders"><span class="tag-chip"[^>]*>основные<\/span><span class="tag-chip"[^>]*>хуйня<\/span>/, "beta carries both folders in order")
+  const rows = (html) => [...html.matchAll(/data-provider="([a-z]+)"/g)].map((m) => m[1])
+  assert.deepEqual(rows(box.innerHTML), ["alpha", "beta", "delta", "gamma"], "folder order wins over insertion order, unassigned last")
+  // Tabs: "Все" plus every folder, empty ones included, no "Без папки" tab.
+  assert.match(folderBar.innerHTML, /class="provider-folder-tab active" role="tab" aria-selected="true" data-provider-folder-tab=""/, "Все is the default tab")
+  assert.match(folderBar.innerHTML, /data-provider-folder-tab="основные"[\s\S]*?<span class="provider-folder-tab-count">2<\/span>/, "a tab counts its members")
+  assert.match(folderBar.innerHTML, /data-provider-folder-tab="пустая"[\s\S]*?<span class="provider-folder-tab-count">0<\/span>/, "an empty folder still gets a tab")
+  assert.doesNotMatch(folderBar.innerHTML, /Без папки/, "there is no unassigned tab")
+
+  sandbox.providersFolderFilter = "хуйня"
+  vm.runInContext("renderProviders()", sandbox)
+  assert.deepEqual(rows(box.innerHTML), ["beta", "delta"], "a picked folder shows only its members")
+  assert.match(folderBar.innerHTML, /class="provider-folder-tab active" role="tab" aria-selected="true" data-provider-folder-tab="хуйня"/, "the picked tab is marked active")
+
+  sandbox.providersFolderFilter = "пустая"
+  vm.runInContext("renderProviders()", sandbox)
+  assert.deepEqual(rows(box.innerHTML), [], "an empty folder shows no rows")
+
+  sandbox.providersFilter = "d.example"
+  sandbox.providersFolderFilter = ""
+  vm.runInContext("renderProviders()", sandbox)
+  assert.match(folderBar.innerHTML, /data-provider-folder-tab=""[\s\S]*?<span class="provider-folder-tab-count">1<\/span>/, "the tab counts follow the search query")
+  // Five folders on one provider: two chips plus a "+3" counter, not a wall of chips.
+  const many = sandbox.providerFolderBadgesHtml({ folders: ["a", "b", "c", "d", "e"] })
+  assert.match(many, /^<span class="provider-folders"><span class="tag-chip"[^>]*>a<\/span><span class="tag-chip"[^>]*>b<\/span><span class="tag-chip provider-folders-more"[^>]*>\+3<\/span><\/span>$/, "extra folders collapse into +N")
+  assert.match(many, /data-tip="c, d, e"/, "the +N tooltip lists the hidden folders")
 })
 
 test("adding direct models hides delete even when that provider already has models", () => {
@@ -864,8 +943,14 @@ test("provider buttons show the selected model count only when asked", () => {
   const plain = vm.runInContext('providerOptionsHtml(["alpha"], "alpha")', sandbox)
   assert.doesNotMatch(plain, /<small>/, "pickers without counts stay as they were")
   const counted = vm.runInContext('providerOptionsHtml(["alpha","beta"], "alpha", {alpha: 3, beta: 0})', sandbox)
-  assert.match(counted, /alpha<\/strong><small>3<\/small>/, "the connections list ends with the ticked count")
-  assert.match(counted, /beta<\/strong><small>0<\/small>/)
+  assert.match(counted, /alpha<\/strong>.*<\/span><small>3<\/small>/, "the connections list ends with the ticked count")
+  assert.match(counted, /beta<\/strong>.*<\/span><small>0<\/small>/)
+  // Folder chips travel with the provider name when the folder module is loaded.
+  const withFolders = { ...sandbox, providerFolderBadgesFor: (name) => `<span class="provider-folders">[${name}]</span>` }
+  vm.createContext(withFolders)
+  vm.runInContext(source, withFolders)
+  const badged = vm.runInContext('providerOptionsHtml(["alpha"], "alpha")', withFolders)
+  assert.match(badged, /alpha<\/strong><span class="provider-folders">\[alpha\]<\/span>/, "folder chips sit inside the provider button")
 })
 
 test("picking a provider keeps the typed model search", () => {
@@ -2510,4 +2595,184 @@ test("the eye button flips the key field between password and text", () => {
   // Reopening the dialog must not leave a revealed field behind.
   vm.runInContext("setKeyRevealed(true); setKeyRevealed(false)", sandbox)
   assert.equal(input.type, "password")
+})
+
+test("folder renames rewrite providers, removals drop them and emptied lists disappear", () => {
+  const folders = readFileSync(new URL("js/provider-folders.js", FRONTEND), "utf8")
+  // Cut everything from the dialog section on: the sandbox has only the pure helpers.
+  const pure = folders.slice(0, folders.indexOf("// --- Folder registry dialog"))
+  const sandbox = {
+    cfg: {
+      providerFolders: ["основные", "хуйня"],
+      providers: {
+        a: { folders: ["основные"] },
+        b: { folders: ["основные", "хуйня"] },
+        c: { baseURL: "https://c" },
+      },
+    },
+    esc: (s) => String(s ?? ""),
+    tagColor: () => "#6f99ed",
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(pure, sandbox)
+  const json = (expr) => JSON.parse(vm.runInContext(`JSON.stringify(${expr})`, sandbox))
+
+  assert.deepEqual(json("cfg.providers.b.folders"), ["основные", "хуйня"])
+  vm.runInContext('applyProviderFolders(["основные", "мертвые"])', sandbox)
+  assert.deepEqual(json("cfg.providers.a.folders"), ["основные"], "a rename keeps the membership")
+  assert.ok(sandbox.cfg.providers.a.folders.length === 1 && sandbox.cfg.providerFolders[0] === "основные")
+  assert.equal("folders" in sandbox.cfg.providers.c, false, "a provider never assigned gets no empty list")
+
+  // Renaming the first folder moves everyone with it; the old name is gone.
+  vm.runInContext('applyProviderFolders(["главные", "мертвые"])', sandbox)
+  assert.deepEqual(json("cfg.providers.a.folders"), ["главные"])
+  assert.deepEqual(json("cfg.providers.b.folders"), ["главные", "мертвые"], "both memberships follow the index map")
+  assert.deepEqual(json("cfg.providerFolders"), ["главные", "мертвые"])
+
+  // Dropping a folder removes it from every provider, but keeps the rest.
+  vm.runInContext('applyProviderFolders(["главные"])', sandbox)
+  assert.deepEqual(json("cfg.providers.b.folders"), ["главные"], "the dropped folder leaves, the kept one stays")
+
+  // Dropping the last folder used by a provider removes its now-empty list.
+  vm.runInContext('applyProviderFolders([])', sandbox)
+  assert.equal("folders" in sandbox.cfg.providers.a, false)
+  assert.equal("folders" in sandbox.cfg.providers.b, false)
+  assert.equal("providerFolders" in sandbox.cfg, false)
+
+  // Names are trimmed and deduplicated on save.
+  vm.runInContext('applyProviderFolders(["  x ", "", "x", "y"])', sandbox)
+  assert.deepEqual(json("cfg.providerFolders"), ["x", "y"])
+
+  // setProviderFolder toggles membership and never stores an empty array.
+  vm.runInContext('setProviderFolder("c", "x", true)', sandbox)
+  assert.deepEqual(json("cfg.providers.c.folders"), ["x"])
+  vm.runInContext('setProviderFolder("c", "x", false)', sandbox)
+  assert.equal("folders" in sandbox.cfg.providers.c, false)
+})
+
+test("token limits parse shorthand, format budgets and show the remaining balance", () => {
+  const limits = readFileSync(new URL("js/provider-limits.js", FRONTEND), "utf8")
+  const sandbox = {
+    cfg: { providers: { openrouter: { tokenLimit: 5_000_000 }, free: {}, zero: { tokenLimit: 0 } } },
+    esc: (s) => String(s ?? ""),
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(limits, sandbox)
+  const value = (expr) => vm.runInContext(expr, sandbox)
+
+  // What the user types: a plain number or the shorthands people actually use.
+  assert.equal(value('parseTokenLimit("5000000")'), 5_000_000)
+  assert.equal(value('parseTokenLimit("5kk")'), 5_000_000, "5kk is five million")
+  assert.equal(value('parseTokenLimit("5кк")'), 5_000_000)
+  assert.equal(value('parseTokenLimit("1.5m")'), 1_500_000)
+  assert.equal(value('parseTokenLimit("2b")'), 2_000_000_000)
+  assert.equal(value('parseTokenLimit("1 500 000 токенов")'), 1_500_000)
+  assert.equal(value('parseTokenLimit("abc")'), null)
+  assert.equal(value('parseTokenLimit("")'), null)
+  assert.equal(value('parseTokenLimit("0")'), null, "a zero budget is not a budget")
+  assert.equal(value('formatTokenBudget(5000000)'), "5m")
+  assert.equal(value('formatTokenBudget(3500000)'), "3.5m")
+
+  // Remaining balance = limit - spend, clamped at zero and flagged when spent.
+  assert.equal(value('JSON.stringify(providerLimitInfo("openrouter"))'), '{"limit":5000000,"spent":0,"remaining":5000000,"exhausted":false}')
+  vm.runInContext("providerSpend = { openrouter: 1_500_000 }", sandbox)
+  assert.equal(value('JSON.stringify(providerLimitInfo("openrouter"))'), '{"limit":5000000,"spent":1500000,"remaining":3500000,"exhausted":false}')
+  assert.match(value('providerLimitCellHtml("openrouter")'), />3\.5m\/5m</, "the cell is a compact remaining/limit pair")
+  // Overspending (a single large answer can pass the limit) clamps at zero.
+  vm.runInContext("providerSpend = { openrouter: 7_000_000 }", sandbox)
+  assert.equal(value('JSON.stringify(providerLimitInfo("openrouter"))'), '{"limit":5000000,"spent":7000000,"remaining":0,"exhausted":true}')
+  assert.match(value('providerLimitCellHtml("openrouter")'), /лимит исчерпан/)
+  assert.equal(value('providerLimitInfo("free")'), null, "a provider without a limit has no budget cell")
+  assert.equal(value('providerLimitCellHtml("free")'), "")
+  assert.equal(value('hasProviderTokenLimits()'), true)
+  sandbox.cfg.providers = { free: {} }
+  assert.equal(value('hasProviderTokenLimits()'), false)
+})
+
+test("the provider dialog shows the spent balance and clears the budget on an empty field", () => {
+  const limits = readFileSync(new URL("js/provider-limits.js", FRONTEND), "utf8")
+  const dialog = readFileSync(new URL("js/dialogs-provider.js", FRONTEND), "utf8")
+  const statusSource = dialog.slice(
+    dialog.indexOf("function renderProviderDialogLimitStatus"),
+    dialog.indexOf("function renderProviderDialogFolders"),
+  )
+  const nodes = {}
+  const node = (id) => {
+    if (!nodes[id]) nodes[id] = { id, value: "", textContent: "", hidden: false, dataset: {}, classList: { toggle() {}, remove() {}, add() {} } }
+    return nodes[id]
+  }
+  const sandbox = {
+    cfg: { providers: { openrouter: { tokenLimit: 5_000_000 }, free: {} } },
+    esc: (s) => String(s ?? ""),
+    $: node,
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(limits, sandbox)
+  vm.runInContext(statusSource, sandbox)
+  vm.runInContext("providerSpend = { openrouter: 1_500_000 }", sandbox)
+  vm.runInContext('renderProviderDialogLimitStatus("openrouter")', sandbox)
+  assert.match(node("dp-token-limit-status").textContent, /потрачено 1\.5m из 5m, осталось 3\.5m/)
+  assert.equal(node("dp-token-limit-reset").hidden, false, "a saved budget offers a reset")
+
+  // A provider without a limit says so and has no reset to offer.
+  vm.runInContext('renderProviderDialogLimitStatus("free")', sandbox)
+  assert.match(node("dp-token-limit-status").textContent, /лимит не задан/)
+  assert.equal(node("dp-token-limit-reset").hidden, true)
+})
+
+test("folder tabs are single, include empty folders and reset when the folder vanishes", () => {
+  const folders = readFileSync(new URL("js/provider-folders.js", FRONTEND), "utf8")
+  const pure = folders.slice(0, folders.indexOf("// --- Folder registry dialog"))
+  const sandbox = {
+    cfg: {
+      providerFolders: ["лучшие", "пустая"],
+      providers: { a: { folders: ["лучшие"] }, b: {}, c: { folders: ["лучшие"] } },
+    },
+    providersFolderFilter: "",
+    esc: (s) => String(s ?? ""),
+    tagColor: () => "#fff",
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(pure, sandbox)
+  const tabs = sandbox.providerFolderTabsHtml("pm", ["a", "b", "c"])
+  assert.match(tabs, /data-provider-folder-tab=""[\s\S]*?<span class="provider-folder-tab-count">3<\/span>/, "Все counts every provider")
+  assert.match(tabs, /data-provider-folder-tab="лучшие"[\s\S]*?<span class="provider-folder-tab-count">2<\/span>/)
+  assert.match(tabs, /data-provider-folder-tab="пустая"[\s\S]*?<span class="provider-folder-tab-count">0<\/span>/, "empty folders still get a tab")
+  // A single active tab: setting one replaces the previous one.
+  vm.runInContext("setProviderFolderTab('pm', 'лучшие')", sandbox)
+  assert.equal(sandbox.providerFolderTabActive("pm"), "лучшие")
+  assert.equal(sandbox.providerNameInFolderTab("pm", "a"), true)
+  assert.equal(sandbox.providerNameInFolderTab("pm", "b"), false)
+  // Surfaces keep their own tab, so the chain picker is not dragged along.
+  assert.equal(sandbox.providerFolderTabActive("dm"), "")
+  // A renamed or removed folder drops every surface back to "Все".
+  sandbox.cfg.providerFolders = ["пустая"]
+  vm.runInContext("resetProviderFolderTabs()", sandbox)
+  assert.equal(sandbox.providerFolderTabActive("pm"), "")
+})
+
+test("providers can be moved into a folder in one go", () => {
+  const folders = readFileSync(new URL("js/provider-folders.js", FRONTEND), "utf8")
+  const pure = folders.slice(0, folders.indexOf("// --- Folder registry dialog"))
+  const sandbox = {
+    cfg: { providers: { a: {}, b: {}, c: { folders: ["норм"] } }, providerFolders: ["лучшие", "норм"] },
+    providersFolderFilter: "",
+    esc: (s) => String(s ?? ""),
+    tagColor: () => "#fff",
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(pure, sandbox)
+  const foldersOf = (name) => JSON.parse(vm.runInContext(`JSON.stringify(providerFoldersOf(cfg.providers.${name}))`, sandbox))
+  // One call puts every listed provider into the folder; c keeps its own folder.
+  const changed = vm.runInContext("setProvidersFolder(['a', 'b', 'c', 'ghost'], 'лучшие', true)", sandbox)
+  assert.equal(changed, 3)
+  assert.deepEqual(foldersOf("a"), ["лучшие"])
+  assert.deepEqual(foldersOf("b"), ["лучшие"])
+  assert.deepEqual(foldersOf("c"), ["норм", "лучшие"])
+  // Repeating the same move changes nothing.
+  assert.equal(vm.runInContext("setProvidersFolder(['a', 'b'], 'лучшие', true)", sandbox), 0)
+  // Removing a folder from the group touches only that folder.
+  assert.equal(vm.runInContext("setProvidersFolder(['a', 'b', 'c'], 'лучшие', false)", sandbox), 3)
+  assert.deepEqual(foldersOf("a"), [])
+  assert.deepEqual(foldersOf("c"), ["норм"])
 })

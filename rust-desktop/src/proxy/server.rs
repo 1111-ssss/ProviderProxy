@@ -18,7 +18,7 @@ use super::{
     chat,
     config::{load_config, open_storage},
     handlers,
-    metrics::{load_lifetime, load_uptime, load_usage, push_log},
+    metrics::{load_lifetime, load_provider_spend, load_uptime, load_usage, push_log},
     routing::build_chains,
     types::{AppState, ServerHandle},
 };
@@ -131,6 +131,7 @@ pub fn start_server(
         });
     let (usage, usage_history, usage_day) = load_usage(&storage, &legacy_stats_path);
     let lifetime = load_lifetime(&storage);
+    let provider_spend = load_provider_spend(&storage);
     let uptime = load_uptime(&storage);
     // Written into the state and read once more below for the image-gen code.
     let config_path = Arc::new(config_path);
@@ -147,6 +148,8 @@ pub fn start_server(
         lifetime: Arc::new(Mutex::new(lifetime)),
         lifetime_persisted: Arc::new(Mutex::new(None)),
         uptime: Arc::new(Mutex::new(uptime)),
+        provider_spend: Arc::new(Mutex::new(provider_spend)),
+        provider_spend_persisted: Arc::new(Mutex::new(None)),
         uptime_bars: Arc::new(Mutex::new(HashMap::new())),
         last_outcome: Arc::new(Mutex::new(HashMap::new())),
         limit_streak: Arc::new(Mutex::new(HashMap::new())),
@@ -181,6 +184,7 @@ pub fn start_server(
             std::thread::sleep(std::time::Duration::from_secs(1));
             super::metrics::persist_usage(&persistence_state);
             super::metrics::persist_lifetime(&persistence_state);
+            super::metrics::persist_provider_spend(&persistence_state);
             super::metrics::persist_uptime(&persistence_state);
         })?;
 
@@ -286,6 +290,15 @@ fn router(state: AppState) -> Router {
         .route("/api/opencode-sync", post(handlers::opencode_sync))
         .route("/api/logs", get(handlers::get_logs))
         .route("/api/usage", get(handlers::get_usage))
+        .route("/api/provider-limits", get(handlers::get_provider_limits))
+        .route(
+            "/api/provider-limits/reset",
+            post(handlers::reset_provider_limit),
+        )
+        .route(
+            "/api/provider-limits/rename",
+            post(handlers::rename_provider_limit),
+        )
         .route("/v1/models", get(handlers::v1_models))
         .route("/v1/chat/completions", post(chat::chat_completions))
         // OpenCode can include a large conversation/tool payload in an image

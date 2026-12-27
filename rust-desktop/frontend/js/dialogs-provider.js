@@ -5,6 +5,9 @@ let editingProvider = null
 // `path` is the desktop-only half: the runner reads the file on every run, so an
 // edit on disk needs no second pick.
 let uptimeDraft = { script: "", file: "", path: "" }
+// Folders picked in the open dialog; they are saved only on "Сохранить", so
+// Cancel leaves the provider's real folder list alone.
+let providerFoldersDraft = []
 // A pasted endpoint often ends with "/v1/" or a stray slash; the proxy builds
 // ".../chat/completions" from this value, so keep it without a trailing slash.
 const normalizeBaseUrl = (url) => url.replace(/\/+$/, "")
@@ -55,11 +58,53 @@ function openProviderDialog(name = null) {
   }
   $("dp-uptime-file").value = ""
   renderUptimeFile()
+  // Exact number, not the shorthand: a limit like 1234567 must round-trip
+  // unchanged through the form.
+  $("dp-token-limit").value = rec?.tokenLimit ? String(rec.tokenLimit) : ""
+  providerFoldersDraft = rec ? [...providerFoldersOf(rec)] : []
+  providerDialogFolders.delete("dp-folders")
   // A provider with an optional field set is the case the section exists for;
   // folding it away would hide the value the user came to check.
-  $("dp-more").open = Boolean(rec?.checkin || rec?.homepage || uptimeDraft.script)
+  $("dp-more").open = Boolean(rec?.checkin || rec?.homepage || uptimeDraft.script || rec?.tokenLimit)
+  renderProviderDialogLimitStatus(name)
+  renderProviderDialogFolders()
   $("dp-delete").hidden = !name
   dlgProvider.showModal()
+}
+
+/// Limit field and its "spent / remaining" line. An empty field means no
+/// budget; a half-typed value is not valid until it parses, so the status
+/// line stays on the saved limit until then.
+function renderProviderDialogLimitStatus(name) {
+  const field = $("dp-token-limit")
+  const status = $("dp-token-limit-status")
+  const reset = $("dp-token-limit-reset")
+  if (!field || !status || !reset) return
+  const savedLimit = name ? providerTokenLimit(name) : 0
+  const info = name ? providerLimitInfo(name) : null
+  if (info) {
+    const spent = formatTokenBudget(info.spent)
+    const limit = formatTokenBudget(info.limit)
+    status.textContent = info.exhausted
+      ? `исчерпан: потрачено ${spent} из ${limit}`
+      : `потрачено ${spent} из ${limit}, осталось ${formatTokenBudget(info.remaining)}`
+    status.classList.toggle("is-exhausted", info.exhausted)
+  } else {
+    status.textContent = savedLimit ? "" : "лимит не задан"
+    status.classList.remove("is-exhausted")
+  }
+  reset.hidden = !(savedLimit || info)
+  reset.dataset.provider = name ?? ""
+}
+
+/// Draws the folder picker of the provider dialog from the local draft. The
+/// registry may have dropped a folder since the dialog opened, so stale names
+/// leave the draft before the chips are built.
+function renderProviderDialogFolders() {
+  const known = providerFolderNames()
+  providerFoldersDraft = providerFoldersDraft.filter((folder) => known.includes(folder))
+  $("dp-folders").innerHTML = providerFolderPickerHtml(providerFoldersDraft, "dp-folders")
+  wireProviderFolderPicker("dp-folders", () => providerFoldersDraft, (folders) => (providerFoldersDraft = folders), renderProviderDialogFolders)
 }
 
 // The eye toggles the field only; the value is never re-read from here, so a
@@ -76,6 +121,11 @@ $("p-add").onclick = () => openProviderDialog()
 $("dp-cancel").onclick = () => dlgProvider.close()
 // The desktop picker returns a path, which is what lets the runner see a later
 // edit; a browser gets a file object and only its text, so no path is stored.
+$("dp-token-limit-reset").onclick = async () => {
+  const name = editingProvider
+  if (name) await resetProviderLimit(name)
+  renderProviderDialogLimitStatus(name)
+}
 $("dp-uptime-pick").onclick = async () => {
   const dialog = window.__TAURI__?.dialog
   if (!dialog?.open) {
@@ -125,6 +175,21 @@ dlgProvider.addEventListener("close", () => {
   // keep fields the dialog does not edit (models allowlist, headers) when renaming/editing
   const rec = { ...(editingProvider ? cfg.providers[editingProvider] : {}), baseURL: normalizeBaseUrl($("dp-url").value.trim()), apiKey: $("dp-key").value.trim() }
   if (editingProvider && !rec.apiKey && cfg.providers[editingProvider]?.apiKeyConfigured) rec.apiKeySource = editingProvider
+  // Token budgets: empty field clears the limit; an unreadable value keeps the
+  // stored limit and says why instead of silently dropping it.
+  const limitInput = $("dp-token-limit")
+  const limitRaw = limitInput?.value.trim() ?? ""
+  if (!limitRaw) {
+    delete rec.tokenLimit
+  } else {
+    const parsed = parseTokenLimit(limitRaw)
+    if (parsed) rec.tokenLimit = parsed
+    else {
+      flash(false, "лимит токенов: укажи число или сокращение вроде 5kk / 1.5m")
+      if (editingProvider && cfg.providers[editingProvider]?.tokenLimit) rec.tokenLimit = cfg.providers[editingProvider].tokenLimit
+      else delete rec.tokenLimit
+    }
+  }
   const checkin = $("dp-checkin").value.trim()
   if (checkin) rec.checkin = checkin
   else delete rec.checkin
@@ -139,9 +204,13 @@ dlgProvider.addEventListener("close", () => {
   else delete rec.uptimeScriptFile
   if (uptimeDraft.path) rec.uptimeScriptPath = uptimeDraft.path
   else delete rec.uptimeScriptPath
+  const folders = [...new Set(providerFoldersDraft.map((folder) => String(folder).trim()).filter((folder) => providerFolderNames().includes(folder)))]
+  if (folders.length) rec.folders = folders
+  else delete rec.folders
   cfg.providers[name] = rec
   if (editingProvider && editingProvider !== name) {
     delete cfg.providers[editingProvider]
+    if (typeof renameProviderLimit === "function") renameProviderLimit(editingProvider, name)
     if (cfg.opencodeModels?.[editingProvider]) {
       cfg.opencodeModels[name] = cfg.opencodeModels[editingProvider]
       delete cfg.opencodeModels[editingProvider]
