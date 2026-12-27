@@ -1,3 +1,5 @@
 [toolchain]
-channel = "stable"
+# Rust 1.101.0 miscompiles the x86_64-pc-windows-gnu runtime startup (TLS
+# access violation before main). Pin the last known-good toolchain until fixed.
+channel = "1.100.1"
 profile = "minimal"

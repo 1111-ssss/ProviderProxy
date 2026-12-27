@@ -67,9 +67,9 @@ jobs:
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          # Rust 1.101.0 miscompiles the x86_64-pc-windows-gnu runtime startup
-          # (TLS access violation before main), producing an exe that crashes
-          # immediately. Keep the last known-good toolchain until that is fixed.
+          # Keep in sync with rust-desktop/rust-toolchain.toml: Rust 1.101.0
+          # miscompiles x86_64-pc-windows-gnu startup (TLS access violation
+          # before main), producing an exe that crashes immediately.
           toolchain: 1.100.1
 
       - name: Build unsigned Linux and Windows ZIPs
