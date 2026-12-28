@@ -394,6 +394,33 @@
     .legend-name { white-space: normal; }
   }
   .legend-value { font-variant-numeric: tabular-nums; font-weight: 650; }
+  /* Chains that served traffic today: lives under the outcome chart in the
+     same card, using the height the provider list already gives the row. */
+  .usage-chain-work { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .chain-work-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .chain-work-head h3 { margin: 0; font-size: 14px; }
+  .chain-work-head .muted { font-size: 11px; white-space: nowrap; }
+  .chain-work-list { display: grid; gap: 6px; }
+  .chain-work-row { min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-soft); }
+  .chain-work-toggle { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 0; padding: 2px 0; border: 0; border-radius: 0; background: transparent; color: inherit; text-align: left; }
+  .chain-work-chevron { flex: 0 0 auto; color: var(--muted); transition: transform .15s ease; }
+  .chain-work-row.open .chain-work-chevron { transform: rotate(90deg); }
+  .chain-work-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+  .chain-work-meta { flex: 0 0 auto; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chain-work-track { height: 4px; margin-top: 5px; }
+  .chain-work-detail { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .chain-work-detail[hidden] { display: none; }
+  .chain-work-upstream { display: grid; gap: 3px; min-width: 0; padding-left: 14px; }
+  .chain-work-upstream-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; min-width: 0; }
+  .chain-work-state { flex: 0 0 auto; padding: 1px 5px; border: 1px solid currentColor; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
+  .chain-work-state.is-working { color: var(--success); }
+  .chain-work-state.is-limit { color: var(--warning); }
+  .chain-work-state.is-error { color: var(--danger); }
+  .chain-work-state.is-idle { color: var(--muted); }
+  .chain-work-upstream-name { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 11px; }
+  .chain-work-upstream-name code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chain-work-upstream-name .muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chain-work-upstream-foot { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .token-bars { display: grid; gap: 13px; }
   .token-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; line-height: 1; }
   .token-key { display: inline-flex; align-items: center; gap: 5px; line-height: 1; }

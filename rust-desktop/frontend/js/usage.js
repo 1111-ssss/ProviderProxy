@@ -280,6 +280,116 @@ function usageChainStats(chains, models) {
   }))
 }
 
+// Chains that were actually called today, busiest first. An alias itself has
+// no counters (upstream models are keyed provider/model), so a chain counts as
+// used when at least one of its upstream models has attempts. Each upstream
+// keeps its own stats and active cooldown for the expandable detail.
+function usageChainWork(chains, models, cooldowns = []) {
+  const paused = new Map()
+  for (const item of cooldowns ?? []) {
+    const until = Number(item?.until) || 0
+    if (until > 0) paused.set(`${item?.upstream}/${item?.upstreamModel}`, until)
+  }
+  return Object.entries(chains ?? {})
+    .map(([name, chain]) => {
+      const upstreams = (chain?.upstreams ?? []).map((upstream) => {
+        const key = `${upstream.provider}/${upstream.model}`
+        return {
+          provider: upstream.provider,
+          model: upstream.model,
+          stat: models?.[key] ?? {},
+          cooldownUntil: paused.get(key) ?? 0,
+        }
+      })
+      const total = { requests: 0, ok: 0, limits: 0, errors: 0 }
+      for (const upstream of upstreams) {
+        for (const key of Object.keys(total)) total[key] += Number(upstream.stat[key]) || 0
+      }
+      return { name, upstreams, ...total }
+    })
+    .filter((row) => row.requests > 0)
+    .sort((a, b) => b.requests - a.requests || a.name.localeCompare(b.name, "ru"))
+}
+
+// How one chain link is doing right now. Real traffic wins over a stale
+// availability check; an active cooldown means the proxy currently skips it.
+function usageUpstreamState(stat = {}, { cooldownUntil = 0, available, now = Date.now() } = {}) {
+  const requests = Number(stat.requests) || 0
+  const ok = Number(stat.ok) || 0
+  const limits = Number(stat.limits) || 0
+  const errors = Number(stat.errors) || 0
+  if (cooldownUntil > now) {
+    const until = new Date(cooldownUntil).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+    return { kind: "limit", label: `пауза до ${until}` }
+  }
+  if (ok > 0) return { kind: "working", label: "работает" }
+  if (available === false) return { kind: "error", label: "недоступна" }
+  if (limits > 0 && errors > 0) return { kind: "error", label: "лимит и ошибки" }
+  if (limits > 0) return { kind: "limit", label: "лимит" }
+  if (errors > 0) return { kind: "error", label: "ошибка" }
+  if (requests > 0) return { kind: "idle", label: "без ответа" }
+  return { kind: "idle", label: "нет запросов" }
+}
+
+// The open rows stay open while the 3-second poll rebuilds the card.
+const usageChainExpanded = new Set()
+
+function renderUsageChainWork(u) {
+  const rows = usageChainWork(cfg.models, u.models, u.cooldowns)
+  const count = $("u-chain-work-count")
+  if (count) count.textContent = rows.length ? plural(rows.length, "цепочка", "цепочки", "цепочек") : ""
+  const container = $("u-chain-work")
+  if (!rows.length) {
+    container.innerHTML = `<div class="chart-empty">Цепочек с запросами за этот день пока нет</div>`
+    return
+  }
+  const now = Date.now()
+  container.innerHTML = rows.map((row) => {
+    const open = usageChainExpanded.has(row.name)
+    const bad = row.limits + row.errors
+    const rate = Math.round((bad / row.requests) * 100)
+    const width = (value) => Math.max(0, (value / row.requests) * 100).toFixed(1)
+    const upstreams = row.upstreams.map((upstream) => {
+      const stat = upstream.stat ?? {}
+      const available = cfg.providers?.[upstream.provider]?.modelAvailability?.[upstream.model]?.available
+      const state = usageUpstreamState(stat, { cooldownUntil: upstream.cooldownUntil, available, now })
+      const requests = Number(stat.requests) || 0
+      const details = requests > 0
+        ? `${fmtNum(requests)} запросов · ${fmtNum(stat.ok)} успешно · ${fmtNum(stat.limits)} лимитов · ${fmtNum(stat.errors)} ошибок`
+        : state.kind === "idle" ? "ещё не вызывалась" : "запросов не было"
+      return `<div class="chain-work-upstream">
+        <div class="chain-work-upstream-head">
+          <span class="chain-work-state is-${state.kind}">${esc(state.label)}</span>
+          <span class="chain-work-upstream-name" data-tip="${esc(`${upstream.provider}/${upstream.model}`)}"><code>${esc(upstream.model)}</code><span class="muted">${esc(upstream.provider)}</span></span>
+        </div>
+        <div class="chain-work-upstream-foot">${esc(details)}</div>
+      </div>`
+    }).join("")
+    return `<div class="chain-work-row${open ? " open" : ""}" data-chain-work="${esc(row.name)}">
+      <button type="button" class="chain-work-toggle" data-chain-work-toggle aria-expanded="${open}">
+        <span class="chain-work-chevron" aria-hidden="true">▸</span>
+        <span class="chain-work-name" data-tip="${esc(row.name)}">${esc(row.name)}</span>
+        <span class="chain-work-meta">${fmtNum(row.requests)} зап.${bad ? ` · <b style="color:${problemColor(rate)}">${rate}%</b> проблем` : ""}</span>
+      </button>
+      <div class="token-track chain-work-track" aria-hidden="true"><span class="token-fill success" style="width:${width(row.ok)}%"></span><span class="token-fill limit" style="width:${width(row.limits)}%"></span><span class="token-fill error" style="width:${width(row.errors)}%"></span></div>
+      <div class="chain-work-detail"${open ? "" : " hidden"}>${upstreams}</div>
+    </div>`
+  }).join("")
+  container.onclick = (event) => {
+    const button = event.target.closest?.("[data-chain-work-toggle]")
+    const row = button?.closest(".chain-work-row")
+    const name = row?.dataset.chainWork
+    if (!button || !row || !name) return
+    const open = !row.classList.contains("open")
+    row.classList.toggle("open", open)
+    button.setAttribute("aria-expanded", String(open))
+    const detail = row.querySelector(".chain-work-detail")
+    if (detail) detail.hidden = !open
+    if (open) usageChainExpanded.add(name)
+    else usageChainExpanded.delete(name)
+  }
+}
+
 let usageTableQuery = ""
 let usageTableSort = { key: "requests", dir: -1 }
 let usageTableContext = null
@@ -629,6 +739,7 @@ function renderUsageReport(report) {
     statTile("output", fmtTok(u.tokensOut), "токенов выход") +
     statTile("speed", fmtSpeed(u.tokensOut, u.streamMs), "токенов в секунду")
   renderUsageCharts(u)
+  renderUsageChainWork(u)
   renderUsageHourChart(u, report, today)
   renderUsageGroups()
   usageTableContext = { day: u, chains: cfg.models ?? {}, chainStats: usageChainStats(cfg.models, u.models) }

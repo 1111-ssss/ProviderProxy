@@ -1950,6 +1950,91 @@ test("usage chains aggregate their upstream model statistics", () => {
   })
 })
 
+test("chain link status prefers live traffic and active cooldowns", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const source = usage.slice(usage.indexOf("function usageUpstreamState"), usage.indexOf("// The open rows"))
+  const sandbox = { Date }
+  vm.createContext(sandbox)
+  vm.runInContext(source, sandbox)
+  const state = (stat, opts) => vm.runInContext(`usageUpstreamState(${JSON.stringify(stat)}, ${JSON.stringify(opts)})`, sandbox)
+  // Real successes beat a stale availability check and earlier failures.
+  assert.equal(state({ requests: 2, ok: 1, errors: 1 }, { available: false, now: 0 }).kind, "working")
+  // A cooldown means the proxy is skipping the link right now.
+  const paused = state({ requests: 1, limits: 1 }, { cooldownUntil: 5000, now: 1000 })
+  assert.equal(paused.kind, "limit")
+  assert.match(paused.label, /^пауза до /)
+  assert.equal(state({ requests: 1, limits: 1 }, { now: 0 }).kind, "limit")
+  assert.equal(state({ requests: 1, errors: 1 }, { now: 0 }).kind, "error")
+  assert.equal(state({}, { available: false, now: 0 }).label, "недоступна")
+  assert.equal(state({}, { now: 0 }).label, "нет запросов")
+  assert.equal(state({ requests: 2 }, { now: 0 }).label, "без ответа")
+})
+
+test("used chains expand to show which models work and how they fail", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const source = usage.slice(usage.indexOf("function usageChainWork"), usage.indexOf("let usageTableQuery"))
+  const nodes = {
+    "u-chain-work": { innerHTML: "", onclick: null },
+    "u-chain-work-count": { textContent: "" },
+  }
+  const sandbox = {
+    Object, Date, Set, Map,
+    cfg: {
+      models: {
+        main: { upstreams: [{ provider: "p1", model: "m1" }, { provider: "p2", model: "m2" }] },
+        idle: { upstreams: [{ provider: "p3", model: "m3" }] },
+      },
+      providers: { p2: { modelAvailability: { m2: { available: false } } } },
+    },
+    fmtNum: (n) => String(n ?? 0),
+    esc: (s) => String(s ?? ""),
+    plural: (n, one, few, many) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? one : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? few : many}`,
+    problemColor: () => "green",
+    $: (id) => nodes[id],
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(source, sandbox)
+  vm.runInContext(`renderUsageChainWork({
+    models: {
+      "p1/m1": { requests: 3, ok: 2, errors: 1 },
+      "p2/m2": { requests: 1, limits: 1 },
+      "p3/m3": { requests: 0 },
+    },
+    cooldowns: [],
+  })`, sandbox)
+  const markup = nodes["u-chain-work"].innerHTML
+  assert.equal(nodes["u-chain-work-count"].textContent, "1 цепочка")
+  assert.match(markup, /data-chain-work="main"/)
+  assert.match(markup, /aria-expanded="false"/)
+  assert.match(markup, /chain-work-detail" hidden/)
+  assert.match(markup, /работает/, "an upstream with successful answers is marked working")
+  assert.match(markup, /недоступна/, "a checked-unavailable upstream is called out")
+  assert.match(markup, /3 запросов · 2 успешно · 0 лимитов · 1 ошибок/, "failure counts live in the detail")
+  assert.match(markup, /1 запросов · 0 успешно · 1 лимитов · 0 ошибок/)
+  assert.doesNotMatch(markup, /data-chain-work="idle"/, "a chain with no traffic is not listed")
+
+  // A click opens the row and remembers it for the next poll render.
+  const detail = { hidden: true }
+  const classes = new Set()
+  const row = {
+    dataset: { chainWork: "main" },
+    classList: { contains: (name) => classes.has(name), toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+    querySelector: () => detail,
+  }
+  const attrs = {}
+  const button = { closest: (sel) => (sel === ".chain-work-row" ? row : null), setAttribute: (k, v) => (attrs[k] = v) }
+  nodes["u-chain-work"].onclick({ target: { closest: (sel) => (sel === "[data-chain-work-toggle]" ? button : null) } })
+  assert.equal(attrs["aria-expanded"], "true")
+  assert.equal(detail.hidden, false)
+  assert.equal(vm.runInContext("usageChainExpanded.has('main')", sandbox), true)
+
+  // The overview markup carries both containers, and the report renders them.
+  assert.match(indexHtml, /id="u-chain-work"/)
+  assert.match(indexHtml, /id="u-chain-work-count"/)
+  const report = usage.slice(usage.indexOf("function renderUsageReport"), usage.indexOf("// The 3-second poll"))
+  assert.match(report, /renderUsageChainWork\(u\)/)
+})
+
 test("the images panel has two separate last-model cards and no history table", () => {
   assert.doesNotMatch(indexHtml, /u-image-recent/, "the mixed block is gone")
   assert.doesNotMatch(indexHtml, /id="u-images"/, "the history table is gone")
