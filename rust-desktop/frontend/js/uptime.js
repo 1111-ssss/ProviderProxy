@@ -151,6 +151,16 @@ function uptimeCellsHtml(cells, extraClass = "") {
 /// Time to first token. The abbreviation means nothing outside the field, so the
 /// row prints the Russian name and keeps "ttft" in the tooltip.
 const UPTIME_TTFT_HINT = "ttft — время до первого токена"
+const UPTIME_CHEVRON_SVG = '<svg class="uptime-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>'
+
+/// A row head becomes a button when the row can be unfolded: the chain keeps
+/// the same strips and numbers, only its name gains the chevron.
+function uptimeRowHeadHtml(label, numbers, toggle = null) {
+  if (!toggle) {
+    return `<div class="uptime-row-head"><span class="uptime-row-name" data-tip="${esc(label)}">${esc(label)}</span>${numbers}</div>`
+  }
+  return `<button type="button" class="uptime-row-head uptime-row-toggle" data-uptime-chain-toggle="${esc(toggle.chain)}" aria-expanded="${toggle.open}"><span class="uptime-row-title">${UPTIME_CHEVRON_SVG}<span class="uptime-row-name" data-tip="${esc(label)}">${esc(label)}</span></span>${numbers}</button>`
+}
 
 /// One row for both surfaces: name, percentage, the strip of cells, and only the
 /// metrics the script actually sent (an empty row would look like a zero). The
@@ -160,7 +170,7 @@ const UPTIME_TTFT_HINT = "ttft — время до первого токена"
 /// `answers` is the proxy's own count of that model's answers today, drawn as
 /// a second, thinner strip under the script's one. A model with no recorded
 /// answers has no such strip at all, so an empty line never reads as 0%.
-function uptimeRowHtml(label, bar, percent, window, answers, fallbackCells = []) {
+function uptimeRowHtml(label, bar, percent, window, answers, fallbackCells = [], toggle = null) {
   const value = Math.max(0, Math.min(100, Number(percent) || 0))
   const own = (window === "1h" ? bar?.cells1h : bar?.cells24h) ?? bar?.cells ?? []
   // A model the script has no cells for still gets a strip: grey boxes the same
@@ -175,8 +185,9 @@ function uptimeRowHtml(label, bar, percent, window, answers, fallbackCells = [])
   const recorded = answerPercent != null
     ? `<span class="uptime-row-answers" data-tip="${esc(`по ответам ${window === "1h" ? "за час" : "за 24 часа"}: ${answers.ok} из ${answers.total}`)}">ответы ${answerPercent.toFixed(1)}%</span>`
     : ""
+  const numbers = `<span class="uptime-row-numbers"><b class="uptime-row-percent ${uptimeKind(value)}" style="color:${uptimeColor(value)}">${value.toFixed(1)}%</b>${recorded}</span>`
   return `<div class="uptime-row">
-    <div class="uptime-row-head"><span class="uptime-row-name" data-tip="${esc(label)}">${esc(label)}</span><span class="uptime-row-numbers"><b class="uptime-row-percent ${uptimeKind(value)}" style="color:${uptimeColor(value)}">${value.toFixed(1)}%</b>${recorded}</span></div>
+    ${uptimeRowHeadHtml(label, numbers, toggle)}
     ${uptimeStripLine(uptimeCellsHtml(cells), "Внешний")}
     ${uptimeAnswersStripHtml(answers, window)}
     ${metrics.length ? `<div class="uptime-row-foot">${metrics
@@ -185,6 +196,12 @@ function uptimeRowHtml(label, bar, percent, window, answers, fallbackCells = [])
         : `<span>${esc(metric)}</span>`)
       .join("")}</div>` : ""}
   </div>`
+}
+
+/// A row with no script data but possibly its own proxy answers: grey boxes keep
+/// the width, so the missing model still lines up with its neighbours.
+function uptimeEmptyRowHtml(label, window, answers, fallbackCells = [], toggle = null) {
+  return `<div class="uptime-row uptime-row-empty">${uptimeRowHeadHtml(label, `<span class="muted">нет данных скрипта</span>`, toggle)}${uptimeStripLine(uptimeCellsHtml(fallbackCells), "Внешний")}${uptimeAnswersStripHtml(answers, window)}</div>`
 }
 
 /// The proxy's own strip, drawn from the same window the tab shows. The strip
@@ -294,6 +311,8 @@ let uptimeFilterThreshold = null
 let uptimeThresholdValue = 50
 let uptimeFilterDirection = "below"
 const uptimeCollapsedProviders = new Set()
+// Chains unfolded in the models view; the choice survives every redraw.
+const uptimeExpandedChains = new Set()
 // The proxy's own answers, `uptimeModels`/`uptimeChains`: provider/model and
 // chain -> { percent, ok, total, cells }. Loaded with the tab, refreshed with
 // the log poll, so the second strip moves with real traffic.
@@ -316,6 +335,26 @@ const uptimeCachedBar = (provider, model) =>
 
 /// The number a card or row sorts and filters by: the open window's percentage.
 const uptimeRowPercent = (bar, both, window) => (bar ? uptimeBarPercent(bar, window, both) : null)
+
+/// Every member of a chain with its own numbers, in chain priority order: the
+/// expanded chain answers "which model gives this uptime over time". A member
+/// with neither a script number nor any proxy answer is left out, just as a
+/// top-level model row without data is.
+function uptimeChainMembers(chain, both, window) {
+  return (chain?.upstreams ?? [])
+    .map((upstream) => {
+      const bar = uptimeCachedBar(upstream.provider, upstream.model)
+      return {
+        provider: upstream.provider,
+        model: upstream.model,
+        label: `${upstream.provider}/${upstream.model}`,
+        bar,
+        percent: uptimeRowPercent(bar, both, window),
+        answers: uptimeModelAnswers(upstream.provider, upstream.model),
+      }
+    })
+    .filter((member) => member.percent != null || member.answers?.percent != null)
+}
 
 /// Chains as one number. The maximum keeps a chain alive when one member is
 /// down, which is what failover is for; the average is the honest picture of
@@ -343,6 +382,8 @@ function uptimeChainRows(both, window, average) {
     rows.push({
       providers: upstreams.map((upstream) => upstream.provider),
       label: name,
+      chain: true,
+      members: uptimeChainMembers(chain, both, window),
       note: average
         ? `цепочка · ${plural(upstreams.length, "модель", "модели", "моделей")} · среднее`
         : `цепочка · ${plural(upstreams.length, "модель", "модели", "моделей")}`,
@@ -503,15 +544,29 @@ function renderUptimeTab() {
     .filter((row) => (row.percent != null || row.answers?.percent != null) && uptimeMatches(row.label, row.providers))
     .filter((row) => uptimePassesThreshold(row.percent))
     .sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1))
-  const grey = Array.from({ length: rows.reduce((max, row) => Math.max(max, (window === "1h" ? row.bar?.cells1h : row.bar?.cells24h)?.length ?? row.bar?.cells?.length ?? 0), 0) }, () => ({}))
+  const barsForGrey = rows.flatMap((row) => [row.bar, ...(row.members ?? []).map((member) => member.bar)])
+  const grey = Array.from({ length: barsForGrey.reduce((max, bar) => Math.max(max, (window === "1h" ? bar?.cells1h : bar?.cells24h)?.length ?? bar?.cells?.length ?? 0), 0) }, () => ({}))
   $("uptime-models").innerHTML = rows.length
     ? `<div class="uptime-cards"><article class="card uptime-card"><div class="token-bars">${rows
-        .map((row) => `<div class="uptime-model-row">
+        .map((row) => {
+          const members = row.chain ? row.members ?? [] : []
+          const open = members.length > 0 && uptimeExpandedChains.has(row.label)
+          // A chain whose members have no data of their own has nothing to
+          // unfold, so it keeps a plain head without a dead chevron.
+          const toggle = row.chain && members.length > 0 ? { chain: row.label, open } : null
+          const body = row.percent == null
+            ? uptimeEmptyRowHtml(row.label, window, row.answers, grey, toggle)
+            : uptimeRowHtml(row.label, row.bar, row.percent, window, row.answers, grey, toggle)
+          const detail = row.chain && open
+            ? `<div class="uptime-chain-members">${members.map((member) => `<div class="uptime-chain-member">${member.percent == null
+                ? uptimeEmptyRowHtml(member.label, window, member.answers, grey)
+                : uptimeRowHtml(member.label, member.bar, member.percent, window, member.answers, grey)}</div>`).join("")}</div>`
+            : ""
+          return `<div class="uptime-model-row${row.chain ? " uptime-model-chain" : ""}">
             <div class="uptime-model-note">${esc(row.note)}</div>
-            ${row.percent == null
-              ? `<div class="uptime-row uptime-row-empty"><div class="uptime-row-head"><span class="uptime-row-name" data-tip="${esc(row.label)}">${esc(row.label)}</span><span class="muted">нет данных скрипта</span></div>${uptimeStripLine(uptimeCellsHtml(grey), "Внешний")}${uptimeAnswersStripHtml(row.answers, window)}</div>`
-              : uptimeRowHtml(row.label, row.bar, row.percent, window, row.answers, grey)}
-          </div>`)
+            ${body}${detail}
+          </div>`
+        })
         .join("")}</div></article></div>`
     : emptyStateHtml("нет моделей с аптаймом по текущему фильтру")
 
@@ -535,6 +590,14 @@ function showUptimeGroup(group) {
 function toggleUptimeProvider(provider) {
   if (uptimeCollapsedProviders.has(provider)) uptimeCollapsedProviders.delete(provider)
   else uptimeCollapsedProviders.add(provider)
+  renderUptimeTab()
+}
+
+/// A chain row in the models view unfolds to its own upstream models, each with
+/// the same uptime strips and answers as a top-level model row.
+function toggleUptimeChain(chain) {
+  if (uptimeExpandedChains.has(chain)) uptimeExpandedChains.delete(chain)
+  else uptimeExpandedChains.add(chain)
   renderUptimeTab()
 }
 
@@ -666,6 +729,11 @@ bindSearchField({
 $("uptime-providers").addEventListener("click", (event) => {
   const toggle = event.target.closest("[data-uptime-toggle]")
   if (toggle) toggleUptimeProvider(toggle.dataset.uptimeToggle)
+})
+// A chain in the models view is a button too: it unfolds to its own models.
+$("uptime-models").addEventListener("click", (event) => {
+  const toggle = event.target.closest?.("[data-uptime-chain-toggle]")
+  if (toggle) toggleUptimeChain(toggle.dataset.uptimeChainToggle)
 })
 
 /// Manual refresh: re-read the model catalogs, re-run the uptime scripts and

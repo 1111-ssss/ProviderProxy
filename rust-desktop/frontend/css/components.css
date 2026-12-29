@@ -548,6 +548,33 @@
   .uptime-model-row:first-child { padding-top: 2px; }
   .uptime-model-row + .uptime-model-row { border-top: 1px solid var(--border); }
   .uptime-model-note { color: var(--muted); font-size: 10.5px; }
+  /* A chain in the models view unfolds to its own models: the row head is a
+     button with the same chevron a provider card has. */
+  .uptime-row-toggle,
+  .uptime-row-toggle:hover:not(:disabled),
+  .uptime-row-toggle:active:not(:disabled) {
+    align-items: center;
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    transform: none;
+  }
+  .uptime-row-toggle:focus-visible { outline-offset: 2px; }
+  .uptime-row-toggle:hover:not(:disabled) { background: transparent; border-color: transparent; }
+  .uptime-row-toggle:hover .uptime-row-name { color: var(--accent); }
+  .uptime-row-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .uptime-row-toggle .uptime-chevron { width: 12px; height: 12px; }
+  .uptime-row-toggle[aria-expanded="true"] .uptime-chevron { transform: rotate(90deg); }
+  .uptime-chain-members { display: grid; gap: 0; margin-top: 2px; padding-left: 14px; border-left: 1px solid var(--border); }
+  .uptime-chain-members[hidden] { display: none; }
+  .uptime-chain-member .uptime-row { padding: 8px 0; }
+  .uptime-chain-member + .uptime-chain-member .uptime-row { border-top: 1px solid var(--border); }
   /* The strip of boxes under a row: one box per interval, no wrap, no
      horizontal scroll — the boxes share the width the row already has. */
   .uptime-strip { display: grid; gap: 4px; }

@@ -1544,7 +1544,7 @@ test("the uptime tab sorts by uptime, folds providers and drops models without d
       // c has no script, so its model can never report uptime.
       opencodeModels: { a: { models: ["m1"] }, b: { models: ["m2"] }, c: { models: ["m3"] } },
       models: {
-        chain: { upstreams: [{ provider: "a", model: "m1" }, { provider: "b", model: "m2" }] },
+        chain: { upstreams: [{ provider: "a", model: "m1" }, { provider: "b", model: "m2" }, { provider: "c", model: "m3" }] },
         dead: { upstreams: [{ provider: "c", model: "m3" }] },
       },
     },
@@ -1637,6 +1637,36 @@ test("the uptime tab sorts by uptime, folds providers and drops models without d
   // A chain's second strip is the chain's own answers, not its members'.
   assert.match(models, /ответы 50\.0%/, "the chain shows its own answer rate")
   assert.doesNotMatch(models, /no-such-model/, "the provider's whole catalog is not the list")
+
+  // A chain row unfolds to its own upstream models, each with its own uptime
+  // strips and answers; the expansion survives a redraw and folds back.
+  assert.match(models, /data-uptime-chain-toggle="chain"/, "a chain can be unfolded")
+  assert.match(models, /class="uptime-row-head uptime-row-toggle"/)
+  assert.doesNotMatch(models, /uptime-chain-members/, "members stay out of the DOM until unfolded")
+  vm.runInContext("toggleUptimeChain('chain')", sandbox)
+  const expanded = elements["uptime-models"].innerHTML
+  assert.match(expanded, /data-uptime-chain-toggle="chain" aria-expanded="true"/)
+  const detail = expanded.slice(expanded.indexOf("uptime-chain-members"))
+  assert.match(detail, /a\/m1/)
+  assert.match(detail, /b\/m2/)
+  assert.ok(detail.indexOf("a\/m1") < detail.indexOf("b\/m2"), "members follow chain priority")
+  assert.match(detail, /99\.0%/, "the first member keeps its own uptime")
+  assert.match(detail, /40\.0%/, "the second member keeps its own uptime")
+  assert.match(detail, /uptime-strip-answers/, "the member keeps its own answers strip")
+  assert.doesNotMatch(detail, /c\/m3/, "a member with no data is left out, like a top-level model")
+  vm.runInContext("renderUptimeTab()", sandbox)
+  assert.match(elements["uptime-models"].innerHTML, /uptime-chain-members/, "the expansion persists")
+  vm.runInContext("toggleUptimeChain('chain')", sandbox)
+  assert.match(elements["uptime-models"].innerHTML, /data-uptime-chain-toggle="chain" aria-expanded="false"/)
+  assert.doesNotMatch(elements["uptime-models"].innerHTML, /uptime-chain-members/, "folding closes the detail")
+
+  // A chain whose members all lack data has nothing to unfold: no chevron.
+  vm.runInContext(`cfg.models.bare = { upstreams: [{ provider: "c", model: "m3" }] }`, sandbox)
+  vm.runInContext("uptimeAnswers.chains.bare = { percent: 80, percent24h: 80, ok: 4, total: 5 }", sandbox)
+  vm.runInContext("renderUptimeTab()", sandbox)
+  assert.match(elements["uptime-models"].innerHTML, /bare/)
+  assert.doesNotMatch(elements["uptime-models"].innerHTML, /data-uptime-chain-toggle="bare"/, "no dead chevron without members to show")
+  vm.runInContext("delete cfg.models.bare; delete uptimeAnswers.chains.bare", sandbox)
 
   // The switch redraws with the hour numbers, and it moves the answers strip
   // too: a five-minute slot without traffic is a grey box, not a red one.
