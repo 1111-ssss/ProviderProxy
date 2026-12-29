@@ -2958,7 +2958,7 @@ dependencies = [
 
 [[package]]
 name = "provider-proxy-desktop"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "aes-gcm",
  "axum",
