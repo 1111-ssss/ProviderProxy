@@ -115,6 +115,15 @@ pub(crate) struct SessionUsage {
     pub(crate) active_ms: u64,
 }
 
+/// The upstream model that delivered a chain's latest successful answer.
+/// The GUI marks only this link as active; every other link is a reserve.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct ChainActive {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) at: u128,
+}
+
 /// Bump when the key shape of `Usage::models` changes.
 pub(crate) const MODEL_ROWS_VERSION: u32 = 2;
 /// 0 (absent) means the snapshot was written before counters were kept per
@@ -164,6 +173,10 @@ pub(crate) struct Usage {
     /// per-alias counters rather than a sum of the upstream models.
     #[serde(rename = "chainsVersion", default)]
     pub(crate) chains_version: u32,
+    /// Per chain alias: which upstream answered last. Absent in snapshots from
+    /// before this was tracked, so the GUI can fall back to a best guess there.
+    #[serde(rename = "chainActive", default)]
+    pub(crate) chain_active: HashMap<String, ChainActive>,
     pub(crate) sessions: HashMap<String, SessionUsage>,
     /// 0 (absent) means the `models` map was written when rows were keyed by
     /// chain alias. Those rows cannot be told apart by name, so a snapshot below
@@ -199,6 +212,7 @@ impl Default for Usage {
             models: HashMap::new(),
             chains: HashMap::new(),
             chains_version: CHAIN_ROWS_VERSION,
+            chain_active: HashMap::new(),
             sessions: HashMap::new(),
             models_version: MODEL_ROWS_VERSION,
             hours: HashMap::new(),

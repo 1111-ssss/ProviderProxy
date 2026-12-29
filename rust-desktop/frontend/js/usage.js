@@ -294,8 +294,11 @@ function usageChainStats(chains, models, chainUsage, tracked = chainUsage != nul
 
 // Chains that were actually called today, busiest first. Counters come from
 // the chain alias itself when the backend recorded them; each upstream keeps
-// its own stats and active cooldown for the expandable detail.
-function usageChainWork(chains, models, cooldowns = [], chainUsage = null, tracked = chainUsage != null) {
+// its own stats and active cooldown for the expandable detail. `active` is the
+// one link that delivered the chain's latest successful answer; every other
+// link is a reserve. Snapshots from before `chainActive` existed fall back to
+// the link with the most successes so one is still highlighted.
+function usageChainWork(chains, models, cooldowns = [], chainUsage = null, tracked = chainUsage != null, chainActive = null) {
   const paused = new Map()
   for (const item of cooldowns ?? []) {
     const until = Number(item?.until) || 0
@@ -312,6 +315,16 @@ function usageChainWork(chains, models, cooldowns = [], chainUsage = null, track
           cooldownUntil: paused.get(key) ?? 0,
         }
       })
+      const recorded = chainActive?.[name]
+      let active = recorded?.provider && recorded?.model
+        ? { provider: recorded.provider, model: recorded.model, at: Number(recorded.at) || 0 }
+        : null
+      if (!active) {
+        const best = upstreams
+          .filter((upstream) => (Number(upstream.stat.ok) || 0) > 0)
+          .sort((a, b) => (Number(b.stat.ok) || 0) - (Number(a.stat.ok) || 0) || (Number(b.stat.requests) || 0) - (Number(a.stat.requests) || 0))[0]
+        if (best) active = { provider: best.provider, model: best.model, at: 0 }
+      }
       const total = { requests: 0, ok: 0, limits: 0, errors: 0 }
       if (tracked) {
         const own = chainUsage?.[name]
@@ -321,15 +334,16 @@ function usageChainWork(chains, models, cooldowns = [], chainUsage = null, track
           for (const key of Object.keys(total)) total[key] += Number(upstream.stat[key]) || 0
         }
       }
-      return { name, upstreams, ...total }
+      return { name, upstreams, active, ...total }
     })
     .filter((row) => row.requests > 0)
     .sort((a, b) => b.requests - a.requests || a.name.localeCompare(b.name, "ru"))
 }
 
-// How one chain link is doing right now. Real traffic wins over a stale
-// availability check; an active cooldown means the proxy currently skips it.
-function usageUpstreamState(stat = {}, { cooldownUntil = 0, available, now = Date.now() } = {}) {
+// How one chain link is doing right now. Only the link that answered last is
+// "активна"; others are reserve even if they worked earlier today. An active
+// cooldown means the proxy currently skips the link.
+function usageUpstreamState(stat = {}, { cooldownUntil = 0, available, now = Date.now(), active = false } = {}) {
   const requests = Number(stat.requests) || 0
   const ok = Number(stat.ok) || 0
   const limits = Number(stat.limits) || 0
@@ -338,8 +352,9 @@ function usageUpstreamState(stat = {}, { cooldownUntil = 0, available, now = Dat
     const until = new Date(cooldownUntil).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
     return { kind: "limit", label: `пауза до ${until}` }
   }
-  if (ok > 0) return { kind: "working", label: "работает" }
+  if (active) return { kind: "working", label: "активна" }
   if (available === false) return { kind: "error", label: "недоступна" }
+  if (ok > 0) return { kind: "reserve", label: "в резерве" }
   if (limits > 0 && errors > 0) return { kind: "error", label: "лимит и ошибки" }
   if (limits > 0) return { kind: "limit", label: "лимит" }
   if (errors > 0) return { kind: "error", label: "ошибка" }
@@ -351,7 +366,7 @@ function usageUpstreamState(stat = {}, { cooldownUntil = 0, available, now = Dat
 const usageChainExpanded = new Set()
 
 function renderUsageChainWork(u) {
-  const rows = usageChainWork(cfg.models, u.models, u.cooldowns, u.chains, Number(u.chainsVersion) >= 1)
+  const rows = usageChainWork(cfg.models, u.models, u.cooldowns, u.chains, Number(u.chainsVersion) >= 1, u.chainActive)
   const count = $("u-chain-work-count")
   if (count) count.textContent = rows.length ? plural(rows.length, "цепочка", "цепочки", "цепочек") : ""
   const container = $("u-chain-work")
@@ -365,15 +380,20 @@ function renderUsageChainWork(u) {
     const bad = row.limits + row.errors
     const rate = Math.round((bad / row.requests) * 100)
     const width = (value) => Math.max(0, (value / row.requests) * 100).toFixed(1)
+    const active = row.active
+    const activeLabel = active
+      ? `активна: ${active.provider}/${active.model}${active.at ? `, ответ в ${new Date(active.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : ""}`
+      : "нет активной модели — успешных ответов не было"
     const upstreams = row.upstreams.map((upstream) => {
       const stat = upstream.stat ?? {}
       const available = cfg.providers?.[upstream.provider]?.modelAvailability?.[upstream.model]?.available
-      const state = usageUpstreamState(stat, { cooldownUntil: upstream.cooldownUntil, available, now })
+      const isActive = Boolean(active && active.provider === upstream.provider && active.model === upstream.model)
+      const state = usageUpstreamState(stat, { cooldownUntil: upstream.cooldownUntil, available, now, active: isActive })
       const requests = Number(stat.requests) || 0
       const details = requests > 0
         ? `${fmtNum(requests)} запросов · ${fmtNum(stat.ok)} успешно · ${fmtNum(stat.limits)} лимитов · ${fmtNum(stat.errors)} ошибок`
         : state.kind === "idle" ? "ещё не вызывалась" : "запросов не было"
-      return `<div class="chain-work-upstream">
+      return `<div class="chain-work-upstream${isActive ? " is-active" : ""}">
         <div class="chain-work-upstream-head">
           <span class="chain-work-state is-${state.kind}">${esc(state.label)}</span>
           <span class="chain-work-upstream-name" data-tip="${esc(`${upstream.provider}/${upstream.model}`)}"><code>${esc(upstream.model)}</code><span class="muted">${esc(upstream.provider)}</span></span>
@@ -388,6 +408,7 @@ function renderUsageChainWork(u) {
         <span class="chain-work-meta">${fmtNum(row.requests)} зап.${bad ? ` · <b style="color:${problemColor(rate)}">${rate}%</b> проблем` : ""}</span>
       </button>
       <div class="token-track chain-work-track" aria-hidden="true"><span class="token-fill success" style="width:${width(row.ok)}%"></span><span class="token-fill limit" style="width:${width(row.limits)}%"></span><span class="token-fill error" style="width:${width(row.errors)}%"></span></div>
+      <div class="chain-work-active${active ? "" : " is-empty"}" data-tip="Последняя модель, ответившая на запрос этой цепочки; остальные — резерв на случай сбоя">${esc(activeLabel)}</div>
       <div class="chain-work-detail"${open ? "" : " hidden"}>${upstreams}</div>
     </div>`
   }).join("")

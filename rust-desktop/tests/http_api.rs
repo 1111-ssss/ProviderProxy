@@ -363,6 +363,13 @@ async fn fails_over_and_skips_a_provider_during_its_cooldown() {
     assert_eq!(usage["chains"]["alias-two"]["requests"], 1);
     assert_eq!(usage["chains"]["alias-two"]["ok"], 1);
     assert_eq!(usage["chains"]["alias-two"]["limits"], 0);
+    // Both aliases were last answered by the same real model, which is what
+    // the GUI marks as the active link of each chain.
+    for alias in ["alias", "alias-two"] {
+        assert_eq!(usage["chainActive"][alias]["provider"], "available");
+        assert_eq!(usage["chainActive"][alias]["model"], "actual-model");
+        assert!(usage["chainActive"][alias]["at"].as_u64().unwrap() > 0);
+    }
     assert_eq!(usage["cooldowns"][0]["upstream"], "limited");
     assert_eq!(usage["cooldowns"][0]["upstreamModel"], "limited-model");
 

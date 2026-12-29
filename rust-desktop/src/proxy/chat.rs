@@ -19,13 +19,13 @@ use super::{
     auth::authorized,
     handlers::json_error,
     metrics::{
-        chain_stat, hour_stat, model_stat, provider_limit_exhausted, provider_stat, push_chat_log,
-        record_chain_uptime, record_model_uptime, revert_model_uptime, session_idle_gap,
-        session_request_end, session_request_start, session_stat,
+        chain_stat, hour_stat, model_stat, now_ms, provider_limit_exhausted, provider_stat,
+        push_chat_log, record_chain_uptime, record_model_uptime, revert_model_uptime,
+        session_idle_gap, session_request_end, session_request_start, session_stat,
     },
     routing::{failover_status, model_label, rank_chain, with_model},
     stream::stream_upstream_response,
-    types::{AppState, Upstream, Usage},
+    types::{AppState, ChainActive, Upstream, Usage},
 };
 
 /// reqwest's Display text is a debug string ("error sending request for url
@@ -1210,6 +1210,16 @@ async fn run_chain(
                             .lock()
                             .unwrap()
                             .insert(key.clone(), true);
+                        // This link delivered the chain's latest answer: only it
+                        // is shown as active, the rest of the chain is reserve.
+                        state.usage.lock().unwrap().chain_active.insert(
+                            exposed.clone(),
+                            ChainActive {
+                                provider: upstream.name.clone(),
+                                model: upstream.model.clone(),
+                                at: now_ms(),
+                            },
+                        );
                         // A real answer means the quota is back: the next limit
                         // starts the escalation from the first step again.
                         clear_limit_streak(&state, &key);

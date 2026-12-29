@@ -1994,17 +1994,20 @@ test("each chain counts only its own attempts, not every chain sharing a model",
   assert.equal(legacyRows.find((r) => r.name === "b").requests, 9)
 })
 
-test("chain link status prefers live traffic and active cooldowns", () => {
+test("chain link status marks only the last-answering model active", () => {
   const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
   const source = usage.slice(usage.indexOf("function usageUpstreamState"), usage.indexOf("// The open rows"))
   const sandbox = { Date }
   vm.createContext(sandbox)
   vm.runInContext(source, sandbox)
   const state = (stat, opts) => vm.runInContext(`usageUpstreamState(${JSON.stringify(stat)}, ${JSON.stringify(opts)})`, sandbox)
-  // Real successes beat a stale availability check and earlier failures.
-  assert.equal(state({ requests: 2, ok: 1, errors: 1 }, { available: false, now: 0 }).kind, "working")
-  // A cooldown means the proxy is skipping the link right now.
-  const paused = state({ requests: 1, limits: 1 }, { cooldownUntil: 5000, now: 1000 })
+  // Only the link the proxy picked last is active; earlier successes are reserve.
+  assert.equal(state({ requests: 5, ok: 4, errors: 1 }, { active: true, now: 0 }).kind, "working")
+  assert.equal(state({ requests: 5, ok: 4, errors: 1 }, { active: true, now: 0 }).label, "активна")
+  assert.equal(state({ requests: 5, ok: 4, errors: 1 }, { now: 0 }).kind, "reserve")
+  assert.equal(state({ requests: 5, ok: 4, errors: 1 }, { now: 0 }).label, "в резерве")
+  // A cooldown wins even over active: the proxy is skipping the link right now.
+  const paused = state({ requests: 1, limits: 1 }, { active: true, cooldownUntil: 5000, now: 1000 })
   assert.equal(paused.kind, "limit")
   assert.match(paused.label, /^пауза до /)
   assert.equal(state({ requests: 1, limits: 1 }, { now: 0 }).kind, "limit")
@@ -2012,6 +2015,38 @@ test("chain link status prefers live traffic and active cooldowns", () => {
   assert.equal(state({}, { available: false, now: 0 }).label, "недоступна")
   assert.equal(state({}, { now: 0 }).label, "нет запросов")
   assert.equal(state({ requests: 2 }, { now: 0 }).label, "без ответа")
+})
+
+test("a chain highlights the last-answering model and treats the rest as reserve", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const workSource = usage.slice(usage.indexOf("function usageChainWork"), usage.indexOf("// How one chain link"))
+  const sandbox = { Object, Map }
+  vm.createContext(sandbox)
+  vm.runInContext(workSource, sandbox)
+  const chains = {
+    main: { upstreams: [{ provider: "p1", model: "m1" }, { provider: "p2", model: "m2" }] },
+    guessed: { upstreams: [{ provider: "p1", model: "m1" }, { provider: "p2", model: "m2" }] },
+  }
+  const models = {
+    "p1/m1": { requests: 10, ok: 9 },
+    "p2/m2": { requests: 2, ok: 2 },
+  }
+  const chainUsage = {
+    main: { requests: 3, ok: 3 },
+    guessed: { requests: 3, ok: 3 },
+  }
+  // The backend records which link answered last; it need not be the busiest.
+  const recorded = vm.runInContext(`usageChainWork(${JSON.stringify(chains)}, ${JSON.stringify(models)}, [], ${JSON.stringify(chainUsage)}, true, {
+    main: { provider: "p2", model: "m2", at: 1000 },
+  })`, sandbox)
+  const main = recorded.find((row) => row.name === "main")
+  assert.deepEqual(JSON.parse(JSON.stringify(main.active)), { provider: "p2", model: "m2", at: 1000 })
+  // Without recorded active info (older snapshots) the most successful link is guessed.
+  const guessed = vm.runInContext(`usageChainWork(${JSON.stringify(chains)}, ${JSON.stringify(models)}, [], ${JSON.stringify(chainUsage)}, true, null)`, sandbox)
+  assert.deepEqual(JSON.parse(JSON.stringify(guessed.find((row) => row.name === "guessed").active)), { provider: "p1", model: "m1", at: 0 })
+  // A chain whose attempts all failed has no active link.
+  const failed = vm.runInContext(`usageChainWork({ x: { upstreams: [{ provider: "p", model: "m" }] } }, {}, [], { x: { requests: 1, errors: 1 } }, true, {})`, sandbox)
+  assert.equal(failed[0].active, null)
 })
 
 test("used chains expand to show which models work and how they fail", () => {
@@ -2025,10 +2060,10 @@ test("used chains expand to show which models work and how they fail", () => {
     Object, Date, Set, Map,
     cfg: {
       models: {
-        main: { upstreams: [{ provider: "p1", model: "m1" }, { provider: "p2", model: "m2" }] },
+        main: { upstreams: [{ provider: "p1", model: "m1" }, { provider: "p2", model: "m2" }, { provider: "p4", model: "m4" }, { provider: "p5", model: "m5" }] },
         idle: { upstreams: [{ provider: "p3", model: "m3" }] },
       },
-      providers: { p2: { modelAvailability: { m2: { available: false } } } },
+      providers: { p4: { modelAvailability: { m4: { available: false } } } },
     },
     fmtNum: (n) => String(n ?? 0),
     esc: (s) => String(s ?? ""),
@@ -2043,7 +2078,12 @@ test("used chains expand to show which models work and how they fail", () => {
       "p1/m1": { requests: 3, ok: 2, errors: 1 },
       "p2/m2": { requests: 1, limits: 1 },
       "p3/m3": { requests: 0 },
+      "p4/m4": { requests: 1, errors: 1 },
+      "p5/m5": { requests: 4, ok: 3, errors: 1 },
     },
+    chains: { main: { requests: 9, ok: 5, limits: 1, errors: 3 } },
+    chainsVersion: 1,
+    chainActive: { main: { provider: "p1", model: "m1", at: 0 } },
     cooldowns: [],
   })`, sandbox)
   const markup = nodes["u-chain-work"].innerHTML
@@ -2051,10 +2091,14 @@ test("used chains expand to show which models work and how they fail", () => {
   assert.match(markup, /data-chain-work="main"/)
   assert.match(markup, /aria-expanded="false"/)
   assert.match(markup, /chain-work-detail" hidden/)
-  assert.match(markup, /работает/, "an upstream with successful answers is marked working")
-  assert.match(markup, /недоступна/, "a checked-unavailable upstream is called out")
+  assert.match(markup, /chain-work-state is-working">активна</, "the last-answering link is marked active")
+  assert.match(markup, /chain-work-state is-limit">лимит</, "another link that only hit a limit is not active")
+  assert.match(markup, /chain-work-state is-error">недоступна</, "a checked-unavailable upstream is called out")
+  assert.match(markup, /chain-work-state is-reserve">в резерве</, "a link that also answered today is reserve, not active")
+  assert.match(markup, /class="chain-work-active"[^>]*>активна: p1\/m1</, "the collapsed row names the active model")
   assert.match(markup, /3 запросов · 2 успешно · 0 лимитов · 1 ошибок/, "failure counts live in the detail")
   assert.match(markup, /1 запросов · 0 успешно · 1 лимитов · 0 ошибок/)
+  assert.match(markup, /1 запросов · 0 успешно · 0 лимитов · 1 ошибок/)
   assert.doesNotMatch(markup, /data-chain-work="idle"/, "a chain with no traffic is not listed")
 
   // A click opens the row and remembers it for the next poll render.
@@ -2072,16 +2116,20 @@ test("used chains expand to show which models work and how they fail", () => {
   assert.equal(detail.hidden, false)
   assert.equal(vm.runInContext("usageChainExpanded.has('main')", sandbox), true)
 
-  // The row header shows the chain's own attempt count, not the upstream sum.
+  // The row header shows the chain's own attempt count, not the upstream sum,
+  // and a chain with no successful answer says so instead of naming an active model.
   vm.runInContext(`renderUsageChainWork({
-    models: { "p1/m1": { requests: 9, ok: 8, limits: 1 } },
-    chains: { main: { requests: 1, ok: 1, limits: 0, errors: 0 } },
+    models: { "p1/m1": { requests: 9, limits: 9 } },
+    chains: { main: { requests: 1, ok: 0, limits: 1, errors: 0 } },
     chainsVersion: 1,
+    chainActive: {},
     cooldowns: [],
   })`, sandbox)
   const own = nodes["u-chain-work"].innerHTML
   assert.match(own, /chain-work-meta">1 зап\./)
   assert.doesNotMatch(own, /chain-work-meta">9 зап/)
+  assert.match(own, /chain-work-active is-empty/)
+  assert.match(own, /chain-work-state is-limit">лимит</, "a link that only hit a limit is not active")
 
   // The overview markup carries both containers, and the report renders them.
   assert.match(indexHtml, /id="u-chain-work"/)

@@ -414,9 +414,13 @@
   .chain-work-upstream-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; min-width: 0; }
   .chain-work-state { flex: 0 0 auto; padding: 1px 5px; border: 1px solid currentColor; border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 1.35; white-space: nowrap; }
   .chain-work-state.is-working { color: var(--success); }
+  .chain-work-state.is-reserve { color: var(--muted); }
   .chain-work-state.is-limit { color: var(--warning); }
   .chain-work-state.is-error { color: var(--danger); }
   .chain-work-state.is-idle { color: var(--muted); }
+  .chain-work-active { margin-top: 4px; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chain-work-active.is-empty { color: var(--warning); }
+  .chain-work-upstream.is-active .chain-work-upstream-name code { color: var(--text); font-weight: 600; }
   .chain-work-upstream-name { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; font-size: 11px; }
   .chain-work-upstream-name code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chain-work-upstream-name .muted { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
