@@ -269,9 +269,21 @@ function usageSearchRows(query, data) {
   }
 }
 
-function usageChainStats(chains, models) {
+// The backend counts attempts per chain alias (`u.chains`), so an upstream
+// shared by several chains no longer leaks its stats into every one of them.
+// Day snapshots saved before that field existed (no chainsVersion) have no
+// per-alias rows; summing their upstream models keeps that older history
+// readable. A tracked snapshot must not fall back: mixing both would show the
+// legacy aggregate again next to exact numbers.
+function usageChainStats(chains, models, chainUsage, tracked = chainUsage != null) {
+  const empty = () => ({ requests: 0, ok: 0, limits: 0, errors: 0, tokensIn: 0, tokensOut: 0, streamMs: 0 })
   return Object.fromEntries(Object.entries(chains ?? {}).map(([name, chain]) => {
-    const total = { requests: 0, ok: 0, limits: 0, errors: 0, tokensIn: 0, tokensOut: 0, streamMs: 0 }
+    const total = empty()
+    if (tracked) {
+      const own = chainUsage?.[name]
+      if (own) for (const key of Object.keys(total)) total[key] = Number(own[key]) || 0
+      return [name, total]
+    }
     for (const upstream of chain.upstreams ?? []) {
       const stat = models?.[`${upstream.provider}/${upstream.model}`]
       if (stat) for (const key of Object.keys(total)) total[key] += Number(stat[key]) || 0
@@ -280,11 +292,10 @@ function usageChainStats(chains, models) {
   }))
 }
 
-// Chains that were actually called today, busiest first. An alias itself has
-// no counters (upstream models are keyed provider/model), so a chain counts as
-// used when at least one of its upstream models has attempts. Each upstream
-// keeps its own stats and active cooldown for the expandable detail.
-function usageChainWork(chains, models, cooldowns = []) {
+// Chains that were actually called today, busiest first. Counters come from
+// the chain alias itself when the backend recorded them; each upstream keeps
+// its own stats and active cooldown for the expandable detail.
+function usageChainWork(chains, models, cooldowns = [], chainUsage = null, tracked = chainUsage != null) {
   const paused = new Map()
   for (const item of cooldowns ?? []) {
     const until = Number(item?.until) || 0
@@ -302,8 +313,13 @@ function usageChainWork(chains, models, cooldowns = []) {
         }
       })
       const total = { requests: 0, ok: 0, limits: 0, errors: 0 }
-      for (const upstream of upstreams) {
-        for (const key of Object.keys(total)) total[key] += Number(upstream.stat[key]) || 0
+      if (tracked) {
+        const own = chainUsage?.[name]
+        if (own) for (const key of Object.keys(total)) total[key] = Number(own[key]) || 0
+      } else {
+        for (const upstream of upstreams) {
+          for (const key of Object.keys(total)) total[key] += Number(upstream.stat[key]) || 0
+        }
       }
       return { name, upstreams, ...total }
     })
@@ -335,7 +351,7 @@ function usageUpstreamState(stat = {}, { cooldownUntil = 0, available, now = Dat
 const usageChainExpanded = new Set()
 
 function renderUsageChainWork(u) {
-  const rows = usageChainWork(cfg.models, u.models, u.cooldowns)
+  const rows = usageChainWork(cfg.models, u.models, u.cooldowns, u.chains, Number(u.chainsVersion) >= 1)
   const count = $("u-chain-work-count")
   if (count) count.textContent = rows.length ? plural(rows.length, "цепочка", "цепочки", "цепочек") : ""
   const container = $("u-chain-work")
@@ -742,7 +758,7 @@ function renderUsageReport(report) {
   renderUsageChainWork(u)
   renderUsageHourChart(u, report, today)
   renderUsageGroups()
-  usageTableContext = { day: u, chains: cfg.models ?? {}, chainStats: usageChainStats(cfg.models, u.models) }
+  usageTableContext = { day: u, chains: cfg.models ?? {}, chainStats: usageChainStats(cfg.models, u.models, u.chains, Number(u.chainsVersion) >= 1) }
   bindUsageTableSearch()
   renderUsageTables()
   $("u-sessions").innerHTML = usageSessionTable(u.sessions, report.sessionTitles)

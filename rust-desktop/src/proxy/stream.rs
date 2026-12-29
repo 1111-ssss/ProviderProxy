@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use super::{
-    metrics::{hour_stat, push_chat_log, record_provider_spend, session_stat, tally_usage},
+    metrics::{chain_stat, hour_stat, push_chat_log, record_provider_spend, session_stat, tally_usage},
     routing::model_label,
     types::AppState,
 };
@@ -856,6 +856,10 @@ pub(super) async fn stream_upstream_response(
         row.tokens_in += tokens_in;
         row.tokens_out += tokens_out;
         row.stream_ms = row.stream_ms.saturating_add(stream_ms);
+        let chain = chain_stat(&mut usage, &exposed);
+        chain.tokens_in += tokens_in;
+        chain.tokens_out += tokens_out;
+        chain.stream_ms = chain.stream_ms.saturating_add(stream_ms);
         if let Some((day, life)) = session_stat(&mut usage, &mut lifetime, session.as_deref()) {
             day.tokens_in += tokens_in;
             day.tokens_out += tokens_out;

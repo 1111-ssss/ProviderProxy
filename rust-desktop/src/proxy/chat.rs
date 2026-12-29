@@ -19,7 +19,7 @@ use super::{
     auth::authorized,
     handlers::json_error,
     metrics::{
-        hour_stat, model_stat, provider_limit_exhausted, provider_stat, push_chat_log,
+        chain_stat, hour_stat, model_stat, provider_limit_exhausted, provider_stat, push_chat_log,
         record_chain_uptime, record_model_uptime, revert_model_uptime, session_idle_gap,
         session_request_end, session_request_start, session_stat,
     },
@@ -137,6 +137,7 @@ fn record_failure(
     upstream: &Upstream,
     session: &Option<String>,
     kind: FailureKind,
+    exposed: &str,
 ) {
     let mut usage = state.usage.lock().unwrap();
     let limited = kind == FailureKind::Limited;
@@ -150,6 +151,15 @@ fn record_failure(
     }
     {
         let stat = model_stat(&mut usage, &upstream.name, &upstream.model);
+        if limited {
+            stat.limits += 1;
+        } else {
+            stat.errors += 1;
+        }
+        stat.failovers += 1;
+    }
+    {
+        let stat = chain_stat(&mut usage, exposed);
         if limited {
             stat.limits += 1;
         } else {
@@ -282,7 +292,12 @@ fn failure_cooldown(
 
 /// Undo the provisional "ok" counted when the upstream answered with headers:
 /// the body turned out empty, so the attempt is a failure after all.
-fn revert_provisional_ok(state: &AppState, upstream: &Upstream, session: &Option<String>) {
+fn revert_provisional_ok(
+    state: &AppState,
+    upstream: &Upstream,
+    session: &Option<String>,
+    exposed: &str,
+) {
     let mut usage = state.usage.lock().unwrap();
     let mut lifetime = state.lifetime.lock().unwrap();
     usage.ok = usage.ok.saturating_sub(1);
@@ -292,6 +307,8 @@ fn revert_provisional_ok(state: &AppState, upstream: &Upstream, session: &Option
     provider.ok = provider.ok.saturating_sub(1);
     let model = model_stat(&mut usage, &upstream.name, &upstream.model);
     model.ok = model.ok.saturating_sub(1);
+    let chain = chain_stat(&mut usage, exposed);
+    chain.ok = chain.ok.saturating_sub(1);
     if let Some((day, life)) = session_stat(&mut usage, &mut lifetime, session.as_deref()) {
         day.ok = day.ok.saturating_sub(1);
         life.ok = life.ok.saturating_sub(1);
@@ -596,6 +613,7 @@ async fn send_attempt(
             let mut usage = state.usage.lock().unwrap();
             provider_stat(&mut usage, &upstream.name).requests += 1;
             model_stat(&mut usage, &upstream.name, &upstream.model).requests += 1;
+            chain_stat(&mut usage, exposed).requests += 1;
         }
         {
             let mut lifetime = state.lifetime.lock().unwrap();
@@ -618,7 +636,7 @@ async fn send_attempt(
         {
             return Ok(response);
         }
-        record_failure(state, upstream, session, FailureKind::Unusable);
+        record_failure(state, upstream, session, FailureKind::Unusable, exposed);
         attempt += 1;
         push_chat_log(
             state,
@@ -932,7 +950,7 @@ async fn run_chain(
                     round_permanent = false;
                     // Nothing was counted as ok yet: this attempt failed before
                     // headers, so only the error bucket moves.
-                    record_failure(&state, upstream, &session, FailureKind::Transient);
+                    record_failure(&state, upstream, &session, FailureKind::Transient, &exposed);
                     last_error = format!("{}: {err}", upstream.name);
                     push_chat_log(
                         &state,
@@ -959,7 +977,7 @@ async fn run_chain(
                     round_permanent = false;
                     let base = failure_cooldown(&state, FailureKind::Limited, None, single);
                     let seconds = limit_block_sec(&state, &key, base);
-                    record_failure(&state, upstream, &session, FailureKind::Limited);
+                    record_failure(&state, upstream, &session, FailureKind::Limited, &exposed);
                     block_until(&state, &key, seconds);
                     push_chat_log(
                         &state,
@@ -976,7 +994,7 @@ async fn run_chain(
                 }
                 if lowered.contains("unsupported") || lowered.contains("not support") {
                     round_permanent = false;
-                    record_failure(&state, upstream, &session, FailureKind::Passthrough);
+                    record_failure(&state, upstream, &session, FailureKind::Passthrough, &exposed);
                     last_error = format!("{}: HTTP 400, запрос не поддерживается", upstream.name);
                     push_chat_log(
                         &state,
@@ -995,7 +1013,7 @@ async fn run_chain(
                 // ok/err at all, because the counters sat after the return.
                 // In retry mode it is just another failed attempt: the run must
                 // not end on a client-shaped error either.
-                record_failure(&state, upstream, &session, FailureKind::Passthrough);
+                record_failure(&state, upstream, &session, FailureKind::Passthrough, &exposed);
                 if !retry_forever {
                     push_chat_log(
                         &state,
@@ -1044,7 +1062,7 @@ async fn run_chain(
                 // block grows (×1 ×2 ×3 ×6). Only this model rests: the other
                 // models of the provider stay usable.
                 let seconds = limit_block_sec(&state, &key, base);
-                record_failure(&state, upstream, &session, FailureKind::Limited);
+                record_failure(&state, upstream, &session, FailureKind::Limited, &exposed);
                 block_until(&state, &key, seconds);
                 last_error = format!("{}: HTTP {status}", upstream.name);
                 push_chat_log(
@@ -1076,7 +1094,7 @@ async fn run_chain(
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok());
                 let seconds = failure_cooldown(&state, kind, retry_after, single);
-                record_failure(&state, upstream, &session, kind);
+                record_failure(&state, upstream, &session, kind, &exposed);
                 match kind {
                     // A model the provider does not serve or a dead account
                     // will not heal in a minute: block it (404/401/402/403).
@@ -1105,7 +1123,7 @@ async fn run_chain(
             // statuses that are not eligible for ordinary failover (401, 404).
             if retry_forever && !status.is_success() {
                 round_permanent = false;
-                record_failure(&state, upstream, &session, FailureKind::Passthrough);
+                record_failure(&state, upstream, &session, FailureKind::Passthrough, &exposed);
                 last_error = format!("{}: HTTP {status}", upstream.name);
                 push_chat_log(
                     &state,
@@ -1132,6 +1150,7 @@ async fn run_chain(
                     usage.ok += 1;
                     provider_stat(&mut usage, &upstream.name).ok += 1;
                     model_stat(&mut usage, &upstream.name, &upstream.model).ok += 1;
+                    chain_stat(&mut usage, &exposed).ok += 1;
                     hour_stat(&mut usage).ok += 1;
                 } else {
                     usage.failed += 1;
@@ -1139,6 +1158,7 @@ async fn run_chain(
                     provider_stat(&mut usage, &upstream.name).errors += 1;
                     let stat = model_stat(&mut usage, &upstream.name, &upstream.model);
                     stat.errors += 1;
+                    chain_stat(&mut usage, &exposed).errors += 1;
                 }
                 if let Some((day, life)) =
                     session_stat(&mut usage, &mut lifetime, session.as_deref())
@@ -1209,7 +1229,7 @@ async fn run_chain(
                     round_permanent = false;
                     // The 200 status already counted a provisional "ok"; the
                     // empty body moves it to errors through record_failure.
-                    revert_provisional_ok(&state, upstream, &session);
+                    revert_provisional_ok(&state, upstream, &session, &exposed);
                     // An empty answer is often a hiccup: try the same model
                     // again right away, and only block it after a third miss.
                     // A stall is not: it already waited the whole idle window,
@@ -1217,7 +1237,7 @@ async fn run_chain(
                     let quick = answer_started.elapsed() < Duration::from_secs(5);
                     let tries = unusable_attempts.entry(key.clone()).or_default();
                     *tries += 1;
-                    record_failure(&state, upstream, &session, FailureKind::Unusable);
+                    record_failure(&state, upstream, &session, FailureKind::Unusable, &exposed);
                     if quick && *tries < UNUSABLE_ATTEMPTS {
                         last_error = format!("{}: {err}", upstream.name);
                         push_chat_log(

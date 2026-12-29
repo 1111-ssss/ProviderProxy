@@ -351,6 +351,18 @@ async fn fails_over_and_skips_a_provider_during_its_cooldown() {
     // Model rows are keyed `provider/model`, never by chain alias.
     assert_eq!(usage["models"]["limited/limited-model"]["failovers"], 1);
     assert_eq!(usage["models"]["available/actual-model"]["ok"], 2);
+    // Chain rows are counted per alias: alias paid for its failover attempt,
+    // alias-two went straight to the available model, and neither borrows the
+    // other's numbers even though they list the same upstreams.
+    assert_eq!(usage["chains"]["alias"]["requests"], 2);
+    assert_eq!(usage["chains"]["alias"]["ok"], 1);
+    assert_eq!(usage["chains"]["alias"]["limits"], 1);
+    assert_eq!(usage["chains"]["alias"]["failovers"], 1);
+    assert_eq!(usage["chains"]["alias"]["tokensIn"], 3);
+    assert_eq!(usage["chains"]["alias"]["tokensOut"], 5);
+    assert_eq!(usage["chains"]["alias-two"]["requests"], 1);
+    assert_eq!(usage["chains"]["alias-two"]["ok"], 1);
+    assert_eq!(usage["chains"]["alias-two"]["limits"], 0);
     assert_eq!(usage["cooldowns"][0]["upstream"], "limited");
     assert_eq!(usage["cooldowns"][0]["upstreamModel"], "limited-model");
 

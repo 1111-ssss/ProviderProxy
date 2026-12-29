@@ -117,6 +117,9 @@ pub(crate) struct SessionUsage {
 
 /// Bump when the key shape of `Usage::models` changes.
 pub(crate) const MODEL_ROWS_VERSION: u32 = 2;
+/// 0 (absent) means the snapshot was written before counters were kept per
+/// chain alias; its chain rows are only the old upstream-model aggregate.
+pub(crate) const CHAIN_ROWS_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
@@ -153,6 +156,14 @@ pub(crate) struct Usage {
     pub(crate) images_generated: u64,
     pub(crate) providers: HashMap<String, ProviderUsage>,
     pub(crate) models: HashMap<String, ModelUsage>,
+    /// Counters per exposed chain alias: attempts that actually went through
+    /// this chain. `models` is keyed by the real upstream model, so an upstream
+    /// shared by two chains would otherwise be counted in both.
+    pub(crate) chains: HashMap<String, ModelUsage>,
+    /// See `CHAIN_ROWS_VERSION`: marks snapshots whose `chains` rows are real
+    /// per-alias counters rather than a sum of the upstream models.
+    #[serde(rename = "chainsVersion", default)]
+    pub(crate) chains_version: u32,
     pub(crate) sessions: HashMap<String, SessionUsage>,
     /// 0 (absent) means the `models` map was written when rows were keyed by
     /// chain alias. Those rows cannot be told apart by name, so a snapshot below
@@ -186,6 +197,8 @@ impl Default for Usage {
             images_generated: 0,
             providers: HashMap::new(),
             models: HashMap::new(),
+            chains: HashMap::new(),
+            chains_version: CHAIN_ROWS_VERSION,
             sessions: HashMap::new(),
             models_version: MODEL_ROWS_VERSION,
             hours: HashMap::new(),

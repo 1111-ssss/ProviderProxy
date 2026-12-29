@@ -13,7 +13,7 @@ use super::{
     config::Storage,
     types::{
         AppState, HourUsage, LifetimeTokens, ModelUsage, ProviderUsage, SessionUsage, Usage,
-        MODEL_ROWS_VERSION,
+        MODEL_ROWS_VERSION, CHAIN_ROWS_VERSION,
     },
 };
 
@@ -105,7 +105,16 @@ pub(crate) fn load_usage(
     }
     let keep: std::collections::HashSet<_> = usage_day_keys(&today).into_iter().collect();
     history.retain(|date, _| keep.contains(date));
+    // Today's pre-upgrade totals never knew which alias a request came through,
+    // so the new chain counters start with this run. Past days keep their old
+    // marker and the GUI can still show their aggregate history.
+    if let Some(snapshot) = history.get_mut(&today) {
+        if snapshot.chains_version < CHAIN_ROWS_VERSION {
+            snapshot.chains_version = CHAIN_ROWS_VERSION;
+        }
+    }
     let mut usage = history.get(&today).cloned().unwrap_or_default();
+    usage.chains_version = CHAIN_ROWS_VERSION;
     usage.since = now_ms();
     (usage, history, today)
 }
@@ -902,6 +911,13 @@ pub(crate) fn model_stat<'a>(
         .models
         .entry(format!("{provider}/{model}"))
         .or_default()
+}
+
+/// One exposed chain alias, keyed by the model name the client asked for.
+/// Attempts are attributed here by the chain that made them, so a model shared
+/// by several chains no longer inflates every chain's row.
+pub(crate) fn chain_stat<'a>(usage: &'a mut Usage, exposed: &str) -> &'a mut ModelUsage {
+    usage.chains.entry(exposed.to_string()).or_default()
 }
 
 /// Parse the last `usage` object in `text` and add it to the day and provider

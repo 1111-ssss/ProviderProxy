@@ -9,7 +9,7 @@ use super::handlers::{
 use super::opencode::sync_agent_models;
 use super::routing::{build_chains, model_label, rank_chain, with_model};
 use super::server::{shutdown_running_instance, start_server};
-use super::types::{AppState, ProviderUsage, Upstream, Usage};
+use super::types::{AppState, ProviderUsage, Upstream, Usage, CHAIN_ROWS_VERSION};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::{
@@ -55,6 +55,37 @@ fn loads_only_the_last_seven_calendar_days_of_usage() {
         1
     );
     assert!(!history.contains_key(&day(USAGE_RETENTION_DAYS as i64)));
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn only_todays_legacy_snapshot_is_marked_as_having_per_chain_counters() {
+    let directory = std::env::temp_dir().join(format!("provider-proxy-chains-version-{}", now_ms()));
+    fs::create_dir_all(&directory).unwrap();
+    let stats = directory.join("usage-stats.json");
+    let today = chrono::Local::now().date_naive();
+    let day = |offset: i64| {
+        (today - chrono::Duration::days(offset))
+            .format("%Y-%m-%d")
+            .to_string()
+    };
+    let mut days = serde_json::Map::new();
+    // Written by an older version: no chainsVersion and no per-alias rows.
+    days.insert(day(0), json!({"requests": 7}));
+    days.insert(day(1), json!({"requests": 4}));
+    fs::write(
+        &stats,
+        serde_json::to_string(&json!({"version": 1, "days": days})).unwrap(),
+    )
+    .unwrap();
+
+    let storage = open_storage(&directory.join("state.db")).unwrap();
+    let (usage, history, today_key) = load_usage(&storage, &stats);
+    assert_eq!(today_key, day(0));
+    assert_eq!(usage.chains_version, CHAIN_ROWS_VERSION);
+    assert_eq!(history[&today_key].chains_version, CHAIN_ROWS_VERSION);
+    // Past days keep the old marker so the GUI can still show their aggregate.
+    assert_eq!(history[&day(1)].chains_version, 0);
     let _ = fs::remove_dir_all(directory);
 }
 

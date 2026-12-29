@@ -1950,6 +1950,50 @@ test("usage chains aggregate their upstream model statistics", () => {
   })
 })
 
+test("each chain counts only its own attempts, not every chain sharing a model", () => {
+  const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
+  const statsSource = usage.slice(usage.indexOf("function usageChainStats"), usage.indexOf("// Chains that were actually called"))
+  const workSource = usage.slice(usage.indexOf("function usageChainWork"), usage.indexOf("// How one chain link"))
+  const sandbox = { Object, Map }
+  vm.createContext(sandbox)
+  vm.runInContext(statsSource, sandbox)
+  vm.runInContext(workSource, sandbox)
+  const chains = {
+    a: { upstreams: [{ provider: "p", model: "shared" }, { provider: "q", model: "only" }] },
+    b: { upstreams: [{ provider: "p", model: "shared" }] },
+  }
+  const models = { "p/shared": { requests: 9, ok: 8, limits: 1 }, "q/only": { requests: 1, ok: 1 } }
+  // The backend counts attempts by the chain alias that made them, so both
+  // chains listing p/shared keep separate rows.
+  const chainUsage = {
+    a: { requests: 2, ok: 1, limits: 1, errors: 0, tokensIn: 5, tokensOut: 7, streamMs: 100 },
+    b: { requests: 8, ok: 8, limits: 0, errors: 0, tokensIn: 40, tokensOut: 60, streamMs: 900 },
+  }
+  const stats = vm.runInContext(`usageChainStats(${JSON.stringify(chains)}, ${JSON.stringify(models)}, ${JSON.stringify(chainUsage)})`, sandbox)
+  assert.equal(stats.a.requests, 2)
+  assert.equal(stats.a.limits, 1)
+  assert.equal(stats.b.requests, 8)
+  assert.equal(stats.b.ok, 8)
+  const rows = vm.runInContext(`usageChainWork(${JSON.stringify(chains)}, ${JSON.stringify(models)}, [], ${JSON.stringify(chainUsage)})`, sandbox)
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(rows.map((r) => [r.name, r.requests, r.ok, r.limits, r.errors]))),
+    [["b", 8, 8, 0, 0], ["a", 2, 1, 1, 0]],
+  )
+  // A snapshot with per-chain tracking but no row for this chain must show
+  // nothing rather than falling back to the shared upstream totals.
+  const trackedRows = vm.runInContext(`usageChainWork(${JSON.stringify(chains)}, ${JSON.stringify(models)}, [], {}, true)`, sandbox)
+  assert.deepEqual(JSON.parse(JSON.stringify(trackedRows)), [])
+  const trackedStats = vm.runInContext(`usageChainStats(${JSON.stringify(chains)}, ${JSON.stringify(models)}, {}, true)`, sandbox)
+  assert.equal(trackedStats.a.requests, 0)
+  // A day saved before per-chain counters existed still falls back to summing
+  // its upstream models, so old history stays readable.
+  const legacy = vm.runInContext(`usageChainStats(${JSON.stringify(chains)}, ${JSON.stringify(models)})`, sandbox)
+  assert.equal(legacy.a.requests, 10)
+  assert.equal(legacy.b.requests, 9)
+  const legacyRows = vm.runInContext(`usageChainWork(${JSON.stringify(chains)}, ${JSON.stringify(models)}, [])`, sandbox)
+  assert.equal(legacyRows.find((r) => r.name === "b").requests, 9)
+})
+
 test("chain link status prefers live traffic and active cooldowns", () => {
   const usage = readFileSync(new URL("js/usage.js", FRONTEND), "utf8")
   const source = usage.slice(usage.indexOf("function usageUpstreamState"), usage.indexOf("// The open rows"))
@@ -2027,6 +2071,17 @@ test("used chains expand to show which models work and how they fail", () => {
   assert.equal(attrs["aria-expanded"], "true")
   assert.equal(detail.hidden, false)
   assert.equal(vm.runInContext("usageChainExpanded.has('main')", sandbox), true)
+
+  // The row header shows the chain's own attempt count, not the upstream sum.
+  vm.runInContext(`renderUsageChainWork({
+    models: { "p1/m1": { requests: 9, ok: 8, limits: 1 } },
+    chains: { main: { requests: 1, ok: 1, limits: 0, errors: 0 } },
+    chainsVersion: 1,
+    cooldowns: [],
+  })`, sandbox)
+  const own = nodes["u-chain-work"].innerHTML
+  assert.match(own, /chain-work-meta">1 зап\./)
+  assert.doesNotMatch(own, /chain-work-meta">9 зап/)
 
   // The overview markup carries both containers, and the report renders them.
   assert.match(indexHtml, /id="u-chain-work"/)
